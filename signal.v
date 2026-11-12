@@ -63,7 +63,21 @@ mut:
 
 __global (
 	vcsr_effect_stack []&Effect
+	vcsr_untracked    int // >0 inside untrack_begin()/untrack_end(): reads do not subscribe
 )
+
+// untrack_begin opens a region in which Signal.get() does NOT subscribe the
+// running effect (closure-free `untrack`: pair it with untrack_end). Regions
+// nest. An effect that is created or re-run inside the region still tracks its
+// OWN reads — run_tracked resets the depth for the run and restores it after.
+pub fn untrack_begin() {
+	vcsr_untracked++
+}
+
+// untrack_end closes the region opened by the matching untrack_begin.
+pub fn untrack_end() {
+	vcsr_untracked--
+}
 
 // Signal[T] is a reactive cell: a value plus its subscriber effects.
 pub struct Signal[T] {
@@ -82,21 +96,16 @@ pub fn signal[T](v T) &Signal[T] {
 	}
 }
 
-// get reads the value and subscribes the currently-running effect (if any),
-// recording on that effect how to unsubscribe again — so a later run that stops
-// reading this signal can drop the dependency. The cleanup is closure-free: it
-// stores `voidptr(s)` plus `unsubscribe_signal[T]` (a top-level generic fn).
+// get reads the value and subscribes the currently-running effect (if any, and
+// not inside an untracked region), recording on that effect how to unsubscribe
+// again — so a later run that stops reading this signal can drop the
+// dependency. The cleanup is closure-free: it stores `voidptr(s)` plus
+// `unsubscribe_signal[T]` (a top-level generic fn). An effect disposed in the
+// middle of its own run subscribes to nothing more: nothing would detach it.
 pub fn (mut s Signal[T]) get() T {
-	if vcsr_effect_stack.len > 0 {
+	if vcsr_untracked == 0 && vcsr_effect_stack.len > 0 {
 		mut e := vcsr_effect_stack.last()
-		mut seen := false
-		for x in s.subs {
-			if voidptr(x) == voidptr(e) {
-				seen = true
-				break
-			}
-		}
-		if !seen {
+		if !e.disposed && !s.has_sub(e) {
 			s.subs << e
 			e.cleanups << Cleanup{
 				sig:    voidptr(s)
@@ -107,9 +116,25 @@ pub fn (mut s Signal[T]) get() T {
 	return s.val
 }
 
+fn (s &Signal[T]) has_sub(e &Effect) bool {
+	for x in s.subs {
+		if voidptr(x) == voidptr(e) {
+			return true
+		}
+	}
+	return false
+}
+
 // peek reads the value WITHOUT subscribing — use when you don't want a dependency.
 pub fn (s &Signal[T]) peek() T {
 	return s.val
+}
+
+// subscriber_count is how many effects are subscribed to this signal right now:
+// what a teardown must bring back down (a view that leaks its effects shows up
+// here), so tests can check it.
+pub fn (s &Signal[T]) subscriber_count() int {
+	return s.subs.len
 }
 
 // unsubscribe removes effect `e` from this signal's subscribers.
@@ -218,9 +243,14 @@ fn run_tracked(mut e Effect) {
 		c.detach(c.sig, e)
 	}
 	e.cleanups = []
+	// An effect always tracks its own reads, even when it is created or re-run
+	// from inside another effect's untracked region.
+	saved_untracked := vcsr_untracked
+	vcsr_untracked = 0
 	push_effect(e)
 	e.action(e.ctx)
 	vcsr_effect_stack.pop()
+	vcsr_untracked = saved_untracked
 }
 
 // push_effect makes `e` the running effect. It takes `&Effect` rather than

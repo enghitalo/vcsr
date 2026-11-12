@@ -26,15 +26,24 @@ VCSR_IMPORT(host_toggle_class) void host_toggle_class(int node, const unsigned c
 // a component's scoped stylesheet: a <style> in <head>, added once
 VCSR_IMPORT(host_add_style)   void host_add_style(const unsigned char* css, int len);
 
-// events: register a wasm callback index; host calls vcsr_dispatch / vcsr_dispatch_input back
-VCSR_IMPORT(host_on)       void host_on(int node, const unsigned char* ev, int el, int cb_idx);
-VCSR_IMPORT(host_on_input) void host_on_input(int node, int cb_idx);
+// events: register a listener (its id and generation, see runtime/bind.v); the
+// host calls vcsr_dispatch / vcsr_dispatch_input back with them
+VCSR_IMPORT(host_on)       void host_on(int node, const unsigned char* ev, int el, int id, int gen);
+VCSR_IMPORT(host_on_input) void host_on_input(int node, int id, int gen);
+
+// rows: insert (or move) a node right before an anchor, in the anchor's parent;
+// take a node out of its parent
+VCSR_IMPORT(host_insert_before) void host_insert_before(int node, int anchor);
+VCSR_IMPORT(host_remove)        void host_remove(int node);
+// give node handles back to the host (one, or `n` ints at `nodes`)
+VCSR_IMPORT(host_free)     void host_free(int node);
+VCSR_IMPORT(host_free_all) void host_free_all(const int* nodes, int n);
 
 // mount the cloned root into document.querySelector(sel)
 VCSR_IMPORT(host_mount) void host_mount(int root, const unsigned char* sel, int len);
 // called once, before any other import: the module's callback entry points as
-// function pointers (indirect-function-table indices) — vcsr_dispatch(int),
-// vcsr_input_ptr(int) -> int, vcsr_dispatch_input(int, ptr, len)
+// function pointers (indirect-function-table indices) — vcsr_dispatch(id, gen),
+// vcsr_input_ptr(int) -> int, vcsr_dispatch_input(id, gen, ptr, len)
 VCSR_IMPORT(host_init) void host_init(void* dispatch, void* input_ptr, void* dispatch_input);
 
 #endif

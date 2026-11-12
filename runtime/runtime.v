@@ -12,9 +12,10 @@
 //                         diff, no virtual DOM;
 //   3. view()           — hand back the live root.
 //
-// THIS FILE holds the backend-NEUTRAL surface (the slot table types + to_str) the
-// generated code and both backends share. The rendering backend is selected at
-// compile time by the `-d wasm_browser` flag:
+// THIS FILE holds the slot table types the generated code and the runtime
+// share. bind.v holds the bindings themselves (bind_*_ctx, Instance, View),
+// written once over a few DOM primitives; the backend that provides those is
+// selected at compile time by the `-d wasm_browser` flag:
 //
 //   • backend_native_notd_wasm_browser.v — default: an in-memory mock DOM, built
 //     with vcsr's own parser, serialized by html() — testable without a browser.
@@ -22,8 +23,7 @@
 //     host FFI, holding NO string-keyed maps and not running the V parser (both
 //     of which fail on wasm — see docs/WASM-PATHS-ANALYSIS.md §2.1).
 //
-// Both expose the same Template.instance() / bind_*_ctx / Instance.view() / View,
-// so the generated `view()` compiles unchanged against either. Build with
+// So the generated `view()` compiles unchanged against either. Build with
 // -enable-globals (the effect stack is global).
 module runtime
 
@@ -59,8 +59,17 @@ pub:
 }
 
 __global (
-	vcsr_styles []string // the stylesheets added so far, in order
+	vcsr_styles       []string // the stylesheets added so far, in order
+	vcsr_live_handles int // node handles the live views hold (see live_handles)
 )
+
+// live_handles is how many DOM node handles the views alive now hold: one for
+// each view's root and one for each of its slots. A handle keeps its node, and
+// the tree the node is in, alive in the host, so a view that goes away must
+// give all of its handles back; a test checks that here.
+pub fn live_handles() int {
+	return vcsr_live_handles
+}
 
 // add_style records `css` as added, and reports whether it is new (so the
 // backend adds it to the page once, however many instances there are).

@@ -5,19 +5,22 @@
 // references decoded, whitespace as written, names lowercased) and html()
 // serializes a view the way the browser's outerHTML does, so a native test sees
 // what Chrome shows. A slot path or anchor the browser couldn't resolve panics
-// here too.
-// `instance()` clones the skeleton; bind_*(_ctx) wire each slot to a reactive
-// effect; html() serializes.
-// The wasm backend (backend_wasm_d_wasm_browser.v) presents the SAME public API
-// (Template.instance / bind_*_ctx / Instance.view / View) but drives the real DOM
-// through host FFI and holds no maps (string-keyed maps don't run on wasm — see
-// docs/WASM-PATHS-ANALYSIS.md §2.1). Build native tests with -enable-globals.
+// here too, and so does a node used after its view gave its handle back (in
+// the browser that handle is another node by then).
+//
+// This file is the DOM primitives the bindings are written over (bind.v):
+// materialize() and dom_*. The wasm backend (backend_wasm_d_wasm_browser.v)
+// provides the same ones over host FFI. Build native tests with -enable-globals.
 module runtime
 
 import strings
 import vcsr
 import vcsr.ast
 import vcsr.parser
+
+// NodeRef is how the bindings hold a DOM node: here a `&Node` (the wasm backend
+// holds a host handle).
+pub type NodeRef = voidptr
 
 // Node is a DOM node — the NATIVE mock backend (an in-memory tree). A node is a
 // text node (`is_text`), a comment (`is_comment`) or an element; `text` holds a
@@ -34,28 +37,23 @@ mut:
 	tag        string
 	text       string // text/comment content
 	attrs      map[string]string
-	raw        bool               // a raw-text element (script, style, …): html() writes its text as is
-	value      string             // form value (two-way bind)
-	children   []&Node            // ordered: text, comment and element nodes
-	on         map[string][]fn () // event name → handlers, in order (closure form, native)
-	on_input   fn (v string) = unsafe { nil } // two-way input writer (closure form, native)
-	// closure-FREE handler slots (what codegen emits; wasm-safe — see signal.v):
-	on_ctx       map[string][]EvtHandler // event name → (top-level fn + ctx), in order
-	on_input_ctx &InputHandler = unsafe { nil } // two-way writer (top-level fn + ctx)
+	raw        bool    // a raw-text element (script, style, …): html() writes its text as is
+	value      string  // form value (two-way bind)
+	children   []&Node // ordered: text, comment and element nodes
+	parent     &Node = unsafe { nil }
+	refs       int                // handles a view holds on this node (see hold)
+	on         map[string][]fn () // event name → handlers, in order (closure form)
+	on_input   fn (v string) = unsafe { nil } // two-way input writer (closure form)
+	// what the bindings register (bind.v): listeners by (id, generation)
+	listeners map[string][]ListenerRef // event name → listeners, in order
+	writers   []ListenerRef            // two-way input writers
 }
 
-// EvtHandler / InputHandler are closure-free event handlers: a top-level fn plus
-// its context pointer (no captures, so they run on wasm). The `*_ctx` bindings
-// store these; dispatch()/input() invoke them.
-struct EvtHandler {
-	run fn (ctx voidptr) = unsafe { nil }
-	ctx voidptr
-}
-
-@[heap]
-struct InputHandler {
-	set fn (ctx voidptr, v string) = unsafe { nil }
-	ctx voidptr
+// ListenerRef names a listener in vcsr_listeners, as the host's DOM listener
+// does: by id and generation.
+struct ListenerRef {
+	id  int
+	gen int
 }
 
 // set_text sets a node's textContent like the DOM setter: a text or comment
@@ -74,262 +72,160 @@ fn (mut n Node) set_text(s string) {
 	]
 }
 
-// Instance is one clone of a template: the live tree, its resolved slot nodes
-// (so bind_* can address a slot by index without re-walking), and the effects
-// its bindings created (so it can detach them all on unmount — see dispose).
-pub struct Instance {
-mut:
-	root    &Node
-	slots   []&Node
-	descs   []SlotDesc
-	effects []&vcsr.Effect
-}
+// --- the DOM primitives (see bind.v) -----------------------------------------
 
-// View is the live root handed back by view(), carrying the effects its slot
-// bindings created so an owner (the App) can dispose them on unmount/re-render.
-// `.html()` serializes it (tests/SSR).
-pub struct View {
-pub:
-	root &Node
-mut:
-	effects []&vcsr.Effect
-}
-
-// dispose detaches every effect this view's slot bindings created — the View-level
-// teardown the App calls when it drops or replaces a view.
-pub fn (mut v View) dispose() {
-	for mut e in v.effects {
-		e.dispose()
-	}
-	v.effects = []
-}
-
-// instance clones the skeleton and resolves every slot node. The receiver is by
-// value because codegen calls it on a `const` Template.
-pub fn (t Template) instance() Instance {
+// materialize clones the skeleton and resolves every slot's node.
+fn materialize(t Template) (NodeRef, []NodeRef) {
 	add_style(t.css) // the page's stylesheets: see styles()
-	root := build_tree(t.html)
-	mut slots := []&Node{cap: t.slots.len}
+	mut root := build_tree(t.html)
+	mut slots := []NodeRef{cap: t.slots.len}
 	for d in t.slots {
-		slots << slot_node(root, d)
+		mut n := slot_node(root, d)
+		slots << hold(mut n)
 	}
-	return Instance{
-		root:  root
-		slots: slots
-		descs: t.slots.clone()
+	return hold(mut root), slots
+}
+
+// hold hands out a handle on `n`: one more a view must give back.
+fn hold(mut n Node) NodeRef {
+	n.refs++
+	vcsr_live_handles++
+	return voidptr(n)
+}
+
+// node_of is the Node behind a handle. A handle that was given back is no longer
+// that node in the browser (the host reuses it), so using one is a bug in the
+// runtime: fail loudly.
+fn node_of(r NodeRef) &Node {
+	n := unsafe { &Node(r) }
+	if n.refs <= 0 {
+		panic('vcsr: a node was used after its view was disposed')
+	}
+	return n
+}
+
+fn dom_release(r NodeRef) {
+	mut n := node_of(r)
+	n.refs--
+	vcsr_live_handles--
+}
+
+fn dom_release_all(rs []NodeRef) {
+	for r in rs {
+		dom_release(r)
 	}
 }
 
-// view hands back the live root plus the effects to dispose on teardown.
-pub fn (mut ins Instance) view() View {
-	return View{
-		root:    ins.root
-		effects: ins.effects
-	}
+fn dom_set_text(r NodeRef, s string) {
+	mut n := node_of(r)
+	n.set_text(s)
 }
 
-// --- the bindings: wire one slot to the reactive layer ----------------------
+fn dom_set_attr(r NodeRef, name string, v string) {
+	mut n := node_of(r)
+	n.attrs[name] = v
+}
+
+fn dom_set_value(r NodeRef, v string) {
+	mut n := node_of(r)
+	n.value = v
+}
+
+fn dom_toggle_class(r NodeRef, name string, on bool) {
+	mut n := node_of(r)
+	n.toggle_class(name, on)
+}
+
+// dom_on is addEventListener: listener (id, gen) runs when `event` fires on the node.
+fn dom_on(r NodeRef, event string, id int, gen int) {
+	mut n := node_of(r)
+	mut ls := n.listeners[event] or { []ListenerRef{} }
+	ls << ListenerRef{id, gen}
+	n.listeners[event] = ls
+}
+
+// dom_on_input makes (id, gen) a writer of the node's two-way value.
+fn dom_on_input(r NodeRef, id int, gen int) {
+	mut n := node_of(r)
+	n.writers << ListenerRef{id, gen}
+}
+
+// dom_insert_before places the node right before `anchor`, in the anchor's
+// parent, moving it there if it is in a tree already.
+fn dom_insert_before(r NodeRef, anchor NodeRef) {
+	mut n := node_of(r)
+	at := node_of(anchor)
+	n.detach()
+	mut par := at.parent
+	if par == unsafe { nil } {
+		panic('vcsr: cannot insert before a node that has no parent')
+	}
+	par.children.insert(par.index_of(at), n)
+	n.parent = par
+}
+
+// dom_remove takes the node out of its parent (a no-op if it has none).
+fn dom_remove(r NodeRef) {
+	mut n := node_of(r)
+	n.detach()
+}
+
+fn (mut n Node) detach() {
+	if n.parent == unsafe { nil } {
+		return
+	}
+	mut par := n.parent
+	par.children.delete(par.index_of(n))
+	n.parent = unsafe { nil }
+}
+
+fn (n &Node) index_of(child &Node) int {
+	for i, ch in n.children {
+		if voidptr(ch) == voidptr(child) {
+			return i
+		}
+	}
+	panic('vcsr: a node is not among the children of its parent')
+}
+
+// --- closure bindings (hand-written native code and tests) ----------------------
+//
+// The generated code uses the closure-free bind_*_ctx of bind.v; these take a
+// capturing closure instead, which is handy in a test and does not run on wasm.
 
 // bind_text makes a slot element's textContent follow `get`.
 pub fn bind_text(mut ins Instance, i int, get fn () string) {
-	mut node := ins.slots[i]
-	ins.effects << vcsr.effect_handle(fn [mut node, get] () {
-		node.set_text(get())
+	mut n := node_of(ins.own.slots[i])
+	ins.own.effects << vcsr.effect_handle(fn [mut n, get] () {
+		n.set_text(get())
 	})
 }
 
 // bind_attr makes attribute `name` on a slot element follow `get`.
 pub fn bind_attr(mut ins Instance, i int, name string, get fn () string) {
-	mut node := ins.slots[i]
-	ins.effects << vcsr.effect_handle(fn [mut node, name, get] () {
-		node.attrs[name] = get()
+	mut n := node_of(ins.own.slots[i])
+	ins.own.effects << vcsr.effect_handle(fn [mut n, name, get] () {
+		n.attrs[name] = get()
 	})
 }
 
 // bind_event registers a DOM handler (the event name is the slot's `name`).
 pub fn bind_event(mut ins Instance, i int, handler fn ()) {
 	name := ins.descs[i].name
-	mut node := ins.slots[i]
-	mut hs := node.on[name] or { []fn (){} }
+	mut n := node_of(ins.own.slots[i])
+	mut hs := n.on[name] or { []fn (){} }
 	hs << handler
-	node.on[name] = hs
+	n.on[name] = hs
 }
 
 // bind_value is two-way: the slot's value follows `get`, and an input event
 // writes the new value back through `set`.
 pub fn bind_value(mut ins Instance, i int, get fn () string, set fn (v string)) {
-	mut node := ins.slots[i]
-	ins.effects << vcsr.effect_handle(fn [mut node, get] () {
-		node.value = get()
+	mut n := node_of(ins.own.slots[i])
+	ins.own.effects << vcsr.effect_handle(fn [mut n, get] () {
+		n.value = get()
 	})
-	node.on_input = set
-}
-
-// bind_if keeps an @if anchor's condition live (see cond_anchor_text).
-pub fn bind_if(mut ins Instance, i int, get fn () bool) {
-	mut node := ins.slots[i]
-	ins.effects << vcsr.effect_handle(fn [mut node, get] () {
-		node.set_text(cond_anchor_text(get()))
-	})
-}
-
-// bind_list keeps an @for anchor's item count live (see list_anchor_text).
-//
-// NOTE: the codegen contract currently supplies only the row COUNT (`fn () int`).
-// Per-row cloning + keyed (`:key`) reconciliation — the real payoff — needs the
-// row sub-template and a render closure, which is the next codegen↔runtime
-// co-design step (DESIGN.md, roadmap 5). Until then this keeps the length
-// dependency live, shown on the anchor, so the wiring is correct and observable.
-pub fn bind_list(mut ins Instance, i int, count fn () int) {
-	mut node := ins.slots[i]
-	ins.effects << vcsr.effect_handle(fn [mut node, count] () {
-		node.set_text(list_anchor_text(count()))
-	})
-}
-
-// --- closure-FREE bindings (what codegen emits; wasm-safe — see signal.v) ----
-//
-// Each mirrors its bind_* twin but takes a component CONTEXT pointer + a TOP-LEVEL
-// fn instead of a capturing closure, so the effect it creates runs on wasm. The
-// binding context (node + ctx + the getter) is heap-allocated and handed to
-// effect_handle_ctx; a top-level patch_* fn reads it on each run. (Native uses a
-// conservative GC that scans the voidptr, so the context stays alive; wasm builds
-// `-gc none`, so nothing is collected. Either way the context outlives the effect.)
-
-@[heap]
-struct TextBind {
-	node &Node
-	ctx  voidptr
-	get  fn (ctx voidptr) string = unsafe { nil }
-}
-
-fn patch_text(p voidptr) {
-	b := unsafe { &TextBind(p) }
-	mut n := b.node
-	n.set_text(b.get(b.ctx))
-}
-
-// bind_text_ctx makes slot `i`'s textContent follow `get(ctx)`.
-pub fn bind_text_ctx(mut ins Instance, i int, ctx voidptr, get fn (ctx voidptr) string) {
-	b := &TextBind{
-		node: ins.slots[i]
-		ctx:  ctx
-		get:  get
-	}
-	ins.effects << vcsr.effect_handle_ctx(patch_text, voidptr(b))
-}
-
-@[heap]
-struct AttrBind {
-	node &Node
-	name string
-	ctx  voidptr
-	get  fn (ctx voidptr) string = unsafe { nil }
-}
-
-fn patch_attr(p voidptr) {
-	b := unsafe { &AttrBind(p) }
-	mut n := b.node
-	n.attrs[b.name] = b.get(b.ctx)
-}
-
-// bind_attr_ctx makes attribute `name` on slot `i` follow `get(ctx)`.
-pub fn bind_attr_ctx(mut ins Instance, i int, name string, ctx voidptr, get fn (ctx voidptr) string) {
-	b := &AttrBind{
-		node: ins.slots[i]
-		name: name
-		ctx:  ctx
-		get:  get
-	}
-	ins.effects << vcsr.effect_handle_ctx(patch_attr, voidptr(b))
-}
-
-// bind_event_ctx registers a closure-free DOM handler on slot `i` (event = the
-// slot's `name`); dispatch() invokes `handler(ctx)`.
-pub fn bind_event_ctx(mut ins Instance, i int, ctx voidptr, handler fn (ctx voidptr)) {
-	name := ins.descs[i].name
-	mut node := ins.slots[i]
-	mut hs := node.on_ctx[name] or { []EvtHandler{} }
-	hs << EvtHandler{
-		run: handler
-		ctx: ctx
-	}
-	node.on_ctx[name] = hs
-}
-
-@[heap]
-struct ValueBind {
-	node &Node
-	ctx  voidptr
-	get  fn (ctx voidptr) string = unsafe { nil }
-}
-
-fn patch_value(p voidptr) {
-	b := unsafe { &ValueBind(p) }
-	mut n := b.node
-	n.value = b.get(b.ctx)
-}
-
-// bind_value_ctx is two-way: the slot's value follows `get(ctx)`, and an input
-// event runs `set(ctx, v)`.
-pub fn bind_value_ctx(mut ins Instance, i int, ctx voidptr, get fn (ctx voidptr) string, set fn (ctx voidptr, v string)) {
-	mut node := ins.slots[i]
-	b := &ValueBind{
-		node: node
-		ctx:  ctx
-		get:  get
-	}
-	ins.effects << vcsr.effect_handle_ctx(patch_value, voidptr(b))
-	node.on_input_ctx = &InputHandler{
-		set: set
-		ctx: ctx
-	}
-}
-
-@[heap]
-struct IfBind {
-	node &Node
-	ctx  voidptr
-	get  fn (ctx voidptr) bool = unsafe { nil }
-}
-
-fn patch_if(p voidptr) {
-	b := unsafe { &IfBind(p) }
-	mut n := b.node
-	n.set_text(cond_anchor_text(b.get(b.ctx)))
-}
-
-// bind_if_ctx keeps @if anchor `i`'s condition `get(ctx)` live.
-pub fn bind_if_ctx(mut ins Instance, i int, ctx voidptr, get fn (ctx voidptr) bool) {
-	b := &IfBind{
-		node: ins.slots[i]
-		ctx:  ctx
-		get:  get
-	}
-	ins.effects << vcsr.effect_handle_ctx(patch_if, voidptr(b))
-}
-
-@[heap]
-struct ListBind {
-	node  &Node
-	ctx   voidptr
-	count fn (ctx voidptr) int = unsafe { nil }
-}
-
-fn patch_list(p voidptr) {
-	b := unsafe { &ListBind(p) }
-	mut n := b.node
-	n.set_text(list_anchor_text(b.count(b.ctx)))
-}
-
-// bind_list_ctx keeps @for anchor `i`'s item count `count(ctx)` live.
-pub fn bind_list_ctx(mut ins Instance, i int, ctx voidptr, count fn (ctx voidptr) int) {
-	b := &ListBind{
-		node:  ins.slots[i]
-		ctx:   ctx
-		count: count
-	}
-	ins.effects << vcsr.effect_handle_ctx(patch_list, voidptr(b))
+	n.on_input = set
 }
 
 // toggle_class is classList.toggle(name, on) on the mock: the class attribute
@@ -351,117 +247,68 @@ fn (mut n Node) toggle_class(name string, on bool) {
 	n.attrs['class'] = list.join(' ')
 }
 
-@[heap]
-struct ToggleBind {
-	node &Node
-	name string
-	ctx  voidptr
-	get  fn (ctx voidptr) bool = unsafe { nil }
-}
-
-fn patch_toggle(p voidptr) {
-	b := unsafe { &ToggleBind(p) }
-	mut n := b.node
-	n.toggle_class(b.name, b.get(b.ctx))
-}
-
-// bind_toggle_ctx keeps class `name` (the slot's name) on slot `i` while
-// `get(ctx)` is true: class:name="expr".
-pub fn bind_toggle_ctx(mut ins Instance, i int, ctx voidptr, get fn (ctx voidptr) bool) {
-	b := &ToggleBind{
-		node: ins.slots[i]
-		name: ins.descs[i].name
-		ctx:  ctx
-		get:  get
-	}
-	ins.effects << vcsr.effect_handle_ctx(patch_toggle, voidptr(b))
-}
-
-@[heap]
-struct ClassesBind {
-	node  &Node
-	ctx   voidptr
-	get   fn (ctx voidptr) string = unsafe { nil }
-	owned string // classes :class must not remove (the slot's name)
-mut:
-	last string // the classes added last time
-}
-
-fn patch_classes(p voidptr) {
-	mut b := unsafe { &ClassesBind(p) }
-	mut n := b.node
-	now := b.get(b.ctx)
-	gone, added := class_diff(b.last, now, b.owned)
-	for c in gone {
-		n.toggle_class(c, false)
-	}
-	for c in added {
-		n.toggle_class(c, true)
-	}
-	b.last = now
-}
-
-// bind_classes_ctx adds the classes `get(ctx)` names to slot `i`, beside its
-// static ones: :class="expr".
-pub fn bind_classes_ctx(mut ins Instance, i int, ctx voidptr, get fn (ctx voidptr) string) {
-	b := &ClassesBind{
-		node:  ins.slots[i]
-		owned: ins.descs[i].name
-		ctx:   ctx
-		get:   get
-	}
-	ins.effects << vcsr.effect_handle_ctx(patch_classes, voidptr(b))
-}
-
 // styles returns the scoped stylesheets the views built so far added to the
 // page, in order (each component's once) — what the wasm host puts in <head>.
 pub fn styles() []string {
 	return vcsr_styles.clone()
 }
 
-// dispose detaches every effect this instance's bindings created, so dropping a
-// component (route change, list-row removal) does not leak its slot effects onto
-// longer-lived signals. Codegen calls this on unmount.
-pub fn (mut ins Instance) dispose() {
-	for mut e in ins.effects {
-		e.dispose()
+// --- host-event entry points (what a test drives) ------------------------------
+
+// events that do not bubble: only the listeners of the node they fire on run
+const no_bubble = ['focus', 'blur', 'mouseenter', 'mouseleave', 'load', 'error', 'scroll']
+
+// fire dispatches `event` on `target` the way the DOM does: the listeners of
+// the target run, then (for an event that bubbles) those of each ancestor, as
+// they were when the event fired. A listener a previous one freed (its view
+// was disposed) does not run.
+fn fire(target &Node, event string) {
+	mut chain := [target]
+	if event !in no_bubble {
+		for chain.last().parent != unsafe { nil } {
+			chain << chain.last().parent
+		}
 	}
-	ins.effects = []
+	for n in chain {
+		for h in n.on[event] or { []fn (){} } {
+			h() // closure handler
+		}
+		for l in n.listeners[event] or { []ListenerRef{} } {
+			run_listener(l.id, l.gen)
+		}
+	}
 }
 
-// --- host-event entry points (also used by tests) ---------------------------
+// type_into is a user typing `v` into a two-way-bound node: the value changes,
+// its writers run, then an `input` event fires (codegen registers @bind before
+// the element's own @input handlers, so the writer runs first, as here).
+fn type_into(mut n Node, v string) {
+	n.value = v
+	if n.on_input != unsafe { nil } {
+		n.on_input(v) // closure writer
+	}
+	for w in n.writers {
+		run_input_listener(w.id, w.gen, v)
+	}
+	fire(n, 'input')
+}
 
-// dispatch fires a registered handler on slot `i` — what the host's event
-// bridge does when a real DOM event arrives.
+// dispatch fires `event` on slot `i` — what the host's event bridge does when
+// a real DOM event arrives.
 pub fn (mut ins Instance) dispatch(i int, event string) {
-	mut node := ins.slots[i]
-	for h in node.on[event] or { []fn (){} } {
-		h() // closure handler (native)
-	}
-	for h in node.on_ctx[event] or { []EvtHandler{} } {
-		h.run(h.ctx) // closure-free handler (codegen/wasm)
-	}
+	fire(node_of(ins.own.slots[i]), event)
 }
 
-// input simulates a user typing into a two-way-bound slot: set the value, run
-// the registered writer, then any @input handlers (as a real `input` event
-// would: codegen registers @bind before the element's events).
+// input simulates a user typing into slot `i`.
 pub fn (mut ins Instance) input(i int, v string) {
-	mut node := ins.slots[i]
-	node.value = v
-	if node.on_input != unsafe { nil } {
-		node.on_input(v) // closure writer (native)
-	}
-	if node.on_input_ctx != unsafe { nil } {
-		node.on_input_ctx.set(node.on_input_ctx.ctx, v) // closure-free writer (codegen/wasm)
-	}
-	ins.dispatch(i, 'input')
+	mut n := node_of(ins.own.slots[i])
+	type_into(mut n, v)
 }
 
 // value_of reads a slot element's current value — what the host reads off the
 // DOM node (form value isn't serialized into html()).
 pub fn (ins Instance) value_of(i int) string {
-	return ins.slots[i].value
+	return node_of(ins.own.slots[i]).value
 }
 
 // --- the native mock DOM ----------------------------------------------------
@@ -495,15 +342,19 @@ fn convert(n ast.Node) &Node {
 				node.children << &Node{
 					is_text: true
 					text:    ch.text
+					parent:  node
 				}
 			}
 			.element, .component {
-				node.children << convert(ch)
+				mut child := convert(ch)
+				child.parent = node
+				node.children << child
 			}
 			.comment {
 				node.children << &Node{
 					is_comment: true
 					text:       ch.text
+					parent:     node
 				}
 			}
 			.interpolation {} // HTML has none
@@ -531,6 +382,7 @@ fn slot_node(root &Node, d SlotDesc) &Node {
 			}
 			t := &Node{
 				is_text: true
+				parent:  n
 			}
 			n.children.insert(i, t)
 			return t
@@ -571,7 +423,8 @@ fn element_child(n &Node, idx int) &Node {
 // attribute values escaped, comments and void elements as HTML writes them.
 pub fn (v View) html() string {
 	mut sb := strings.new_builder(128)
-	write_html(mut sb, v.root, false)
+	// read past the handle: a disposed view still shows what it last was
+	write_html(mut sb, unsafe { &Node(v.root) }, false)
 	return sb.str()
 }
 

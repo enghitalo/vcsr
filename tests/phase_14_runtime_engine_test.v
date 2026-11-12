@@ -9,7 +9,7 @@
 module main
 
 import vcsr { signal }
-import vcsr.runtime { SlotDesc, Template, bind_attr, bind_event, bind_if, bind_if_ctx, bind_list, bind_text, bind_value, to_str }
+import vcsr.runtime { SlotDesc, Template, bind_attr, bind_event, bind_if_ctx, bind_list_ctx, bind_text, bind_value, to_str }
 
 // The counter, exactly as codegen would emit it: two text slots reading one
 // signal + a click handler that writes it. The full clone → bind → patch loop.
@@ -75,22 +75,6 @@ fn test_attr_binding_follows_signal() {
 // slots/codegen emit, #28). Until roadmap items 4/5 render their rows, the
 // binding keeps its expression live and shows it on the anchor; it never
 // touches an element (#16: a comment has no style or attributes).
-fn test_if_anchor_shows_the_live_condition() {
-	mut show := signal(true)
-	tpl := Template{
-		html:  '<div><b>x</b><!----></div>'
-		slots: [SlotDesc{ kind: .cond, path: [], anchor: 0 }]
-	}
-	mut ins := tpl.instance()
-	bind_if(mut ins, 0, fn [mut show] () bool {
-		return show.get()
-	})
-	dom := ins.view()
-	assert dom.html() == '<div><b>x</b><!--@if true--></div>'
-	show.set(false)
-	assert dom.html() == '<div><b>x</b><!--@if false--></div>'
-}
-
 struct Flag {
 mut:
 	on &vcsr.Signal[bool]
@@ -101,7 +85,7 @@ fn flag_on(ctx voidptr) bool {
 	return f.on.get()
 }
 
-fn test_if_anchor_ctx_binding_matches_the_closure_one() {
+fn test_if_anchor_shows_the_live_condition() {
 	mut f := Flag{
 		on: signal(false)
 	}
@@ -137,19 +121,29 @@ fn test_two_way_value_binding() {
 	assert ins.value_of(0) == 'bob' // ...and the value re-syncs
 }
 
+struct Count {
+mut:
+	n &vcsr.Signal[int]
+}
+
+fn count_n(ctx voidptr) int {
+	c := unsafe { &Count(ctx) }
+	return c.n.get()
+}
+
 fn test_for_anchor_shows_the_live_count() {
-	mut n := signal(2)
+	mut c := Count{
+		n: signal(2)
+	}
 	tpl := Template{
 		html:  '<ul><!----></ul>'
 		slots: [SlotDesc{ kind: .list, path: [], anchor: 0 }]
 	}
 	mut ins := tpl.instance()
-	bind_list(mut ins, 0, fn [mut n] () int {
-		return n.get()
-	})
+	bind_list_ctx(mut ins, 0, voidptr(&c), count_n)
 	dom := ins.view()
 	assert dom.html() == '<ul><!--@for 2--></ul>'
-	n.set(5)
+	c.n.set(5)
 	assert dom.html() == '<ul><!--@for 5--></ul>'
 }
 

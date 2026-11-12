@@ -10,7 +10,7 @@
 //   v -enable-globals test tests/phase_12_runtime_signals_test.v
 module main
 
-import vcsr { effect, effect_handle, signal }
+import vcsr { effect, effect_handle, effect_handle_ctx, signal, untrack_begin, untrack_end }
 
 fn test_get_set_update() {
 	mut s := signal(10)
@@ -109,4 +109,129 @@ fn test_dispose_detaches_effect() {
 	e.dispose()
 	s.set(2) // disposed → must NOT re-run
 	assert runs.peek() == 2
+}
+
+// --- untracked regions (what an @if / @for block builds its rows in) ---------
+
+@[heap]
+struct Probe {
+mut:
+	a          &vcsr.Signal[int] = unsafe { nil }
+	b          &vcsr.Signal[int] = unsafe { nil }
+	runs       int
+	inner      &vcsr.Effect = unsafe { nil }
+	inner_runs int
+}
+
+fn probe() &Probe {
+	return &Probe{
+		a: signal(1)
+		b: signal(10)
+	}
+}
+
+fn reads_b_untracked(ctx voidptr) {
+	mut p := unsafe { &Probe(ctx) }
+	p.a.get()
+	untrack_begin()
+	p.b.get()
+	untrack_end()
+	p.runs++
+}
+
+// a read between untrack_begin() and untrack_end() is not a dependency
+fn test_untracked_read_does_not_subscribe() {
+	mut p := probe()
+	effect_handle_ctx(reads_b_untracked, voidptr(p))
+	assert p.runs == 1
+	assert p.a.subscriber_count() == 1
+	assert p.b.subscriber_count() == 0
+	p.b.set(11)
+	assert p.runs == 1
+	p.a.set(2)
+	assert p.runs == 2
+	assert p.b.subscriber_count() == 0
+}
+
+fn reads_b(ctx voidptr) {
+	mut p := unsafe { &Probe(ctx) }
+	p.b.get()
+	p.inner_runs++
+}
+
+fn makes_inner_untracked(ctx voidptr) {
+	mut p := unsafe { &Probe(ctx) }
+	p.a.get()
+	if p.inner != unsafe { nil } {
+		p.inner.dispose()
+	}
+	untrack_begin()
+	p.inner = effect_handle_ctx(reads_b, ctx)
+	p.b.get() // after the inner run: still untracked for the outer effect
+	untrack_end()
+	p.runs++
+}
+
+// an effect created inside another effect's untracked region tracks its own
+// reads (a row's bindings stay live), and the outer effect still tracks none
+fn test_effect_created_in_untracked_region_tracks_its_own_reads() {
+	mut p := probe()
+	effect_handle_ctx(makes_inner_untracked, voidptr(p))
+	assert p.runs == 1
+	assert p.inner_runs == 1
+	assert p.b.subscriber_count() == 1 // the inner effect only
+	p.b.set(11)
+	assert p.inner_runs == 2
+	assert p.runs == 1
+	p.a.set(2) // the outer effect re-runs: it replaces the inner one
+	assert p.runs == 2
+	assert p.inner_runs == 3
+	assert p.b.subscriber_count() == 1
+	assert p.a.subscriber_count() == 1
+}
+
+fn returns_inside_region(ctx voidptr) {
+	mut p := unsafe { &Probe(ctx) }
+	p.a.get()
+	untrack_begin()
+	p.runs++
+	if p.runs == 1 {
+		return // leaves the region open: the run's end must close it
+	}
+	untrack_end()
+}
+
+// a region an effect leaves open ends with that run, so later reads track
+fn test_region_left_open_ends_with_the_run() {
+	mut p := probe()
+	effect_handle_ctx(returns_inside_region, voidptr(p))
+	effect_handle_ctx(reads_b, voidptr(p))
+	assert p.b.subscriber_count() == 1
+	p.a.set(2)
+	assert p.runs == 2
+}
+
+fn disposes_itself_then_reads(ctx voidptr) {
+	mut p := unsafe { &Probe(ctx) }
+	p.a.get()
+	p.runs++
+	if p.runs == 2 {
+		p.inner.dispose() // the effect that is running
+		p.b.get()
+	}
+}
+
+// an effect disposed in the middle of its own run (a row whose binding removes
+// the row) leaves no subscription behind: nothing would ever detach it
+fn test_effect_disposed_mid_run_subscribes_to_nothing() {
+	mut p := probe()
+	p.inner = effect_handle_ctx(disposes_itself_then_reads, voidptr(p))
+	assert p.a.subscriber_count() == 1
+	p.a.set(2)
+	assert p.runs == 2
+	assert p.a.subscriber_count() == 0
+	assert p.b.subscriber_count() == 0
+	p.a.set(3)
+	p.b.set(11)
+	assert p.runs == 2
 }
