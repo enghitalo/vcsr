@@ -179,7 +179,7 @@ fn (mut p Parser) parse_element() !ast.Node {
 			}
 		} else if aname.starts_with('@') {
 			rest := aname[1..]
-			if rest in ['bind', 'if', 'for'] || rest.len == 0 || rest.starts_with('.') {
+			if rest in ['bind', 'if', 'else-if', 'for'] || rest.len == 0 || rest.starts_with('.') {
 				if aval.trim_space() == '' {
 					return error('${aname} on <${tag}> needs a value at ${p.at(apos)}')
 				}
@@ -188,10 +188,16 @@ fn (mut p Parser) parse_element() !ast.Node {
 				node.binding = ast.Binding{
 					target_expr: aval
 				}
-			} else if rest == 'if' {
+			} else if rest == 'if' || rest == 'else-if' {
 				node.cond = ast.Cond{
 					expr: aval
 				}
+				node.is_else = rest == 'else-if'
+			} else if rest == 'else' {
+				if aval.trim_space() != '' {
+					return error('@else on <${tag}> takes no value at ${p.at(apos)} (use @else-if="…")')
+				}
+				node.is_else = true
 			} else if rest == 'for' {
 				has_for = true
 				item_name, source_expr = split_for(aval) or {
@@ -251,6 +257,9 @@ fn (mut p Parser) parse_element() !ast.Node {
 		}
 	}
 
+	if has_for && (node.cond != none || node.is_else) {
+		return error('<${tag}> at ${p.at(open)} has both @for and @if/@else: put the condition on a wrapper element, or filter the list')
+	}
 	if has_for {
 		node.each = ast.Each{
 			item_name:   item_name
@@ -388,9 +397,26 @@ fn (mut p Parser) parse_children(mut parent ast.Node, open int) ! {
 			}
 			return
 		}
+		cpos := p.pos
 		child := p.parse_element()!
+		if child.is_else && !continues_if(parent.children) {
+			return error('@else at ${p.at(cpos)} must directly follow an element with @if or @else-if')
+		}
 		parent.children << child
 	}
+}
+
+// continues_if reports whether an @else / @else-if may come next: the previous
+// sibling, skipping whitespace and comments, is an @if or @else-if branch.
+fn continues_if(siblings []ast.Node) bool {
+	for i := siblings.len - 1; i >= 0; i-- {
+		s := siblings[i]
+		if s.kind == .comment || (s.kind == .text && is_blank(s.text)) {
+			continue
+		}
+		return s.kind in [.element, .component] && s.cond != none
+	}
+	return false
 }
 
 // read_text reads template text from pos up to `to` (or, when `to` < 0, up to

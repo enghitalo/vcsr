@@ -281,8 +281,8 @@ fn expect_compile_error(markup string, want string) {
 }
 
 fn test_root_if_and_for_are_errors_not_dropped() {
-	expect_compile_error('<section @if="show"><p>x</p></section>', '@if or @for')
-	expect_compile_error('<ul @for="x in xs"><li>{{ x }}</li></ul>', '@if or @for')
+	expect_compile_error('<section @if="show"><p>x</p></section>', 'cannot have @if, @else or @for')
+	expect_compile_error('<ul @for="x in xs"><li>{{ x }}</li></ul>', 'cannot have @if, @else or @for')
 }
 
 fn test_text_bodies_become_one_text_slot() {
