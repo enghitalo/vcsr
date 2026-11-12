@@ -137,6 +137,7 @@ fn (mut p Parser) parse_element() !ast.Node {
 	mut source_expr := ''
 	mut key_expr := ''
 	mut has_for := false
+	mut conds := 0 // @if, @else-if and @else on this element
 
 	for {
 		p.skip_ws()
@@ -189,11 +190,13 @@ fn (mut p Parser) parse_element() !ast.Node {
 					target_expr: aval
 				}
 			} else if rest == 'if' || rest == 'else-if' {
+				conds++
 				node.cond = ast.Cond{
 					expr: aval
 				}
 				node.is_else = rest == 'else-if'
 			} else if rest == 'else' {
+				conds++
 				if aval.trim_space() != '' {
 					return error('@else on <${tag}> takes no value at ${p.at(apos)} (use @else-if="…")')
 				}
@@ -257,7 +260,10 @@ fn (mut p Parser) parse_element() !ast.Node {
 		}
 	}
 
-	if has_for && (node.cond != none || node.is_else) {
+	if conds > 1 {
+		return error('<${tag}> at ${p.at(open)} takes one of @if, @else-if and @else, not several')
+	}
+	if has_for && conds > 0 {
 		return error('<${tag}> at ${p.at(open)} has both @for and @if/@else: put the condition on a wrapper element, or filter the list')
 	}
 	if has_for {

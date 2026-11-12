@@ -59,7 +59,13 @@ mut:
 	box      &ClosureBox = unsafe { nil } // set only by the closure-API conveniences
 	cleanups []Cleanup // detach records for the signals subscribed on the last run
 	disposed bool
+	running  bool // its action is on the call stack
+	again    bool // triggered while running: run once more when that run ends
 }
+
+// how many times in a row an effect may be triggered by its own run before it
+// is stopped (an effect that sets a signal it reads would never settle)
+const max_reruns = 100
 
 __global (
 	vcsr_effect_stack []&Effect
@@ -235,22 +241,44 @@ fn run_closure_box(ctx voidptr) {
 
 // run_tracked detaches `e` from its previous dependencies, then runs it as the
 // active effect so its reads re-subscribe it — dynamic dependency tracking.
+//
+// An effect that is triggered while it is running (its own run, or something
+// that run calls, set a signal it reads) does not run inside itself: a
+// half-done run would be overtaken by a whole one, which a block of rows that
+// is in the middle of changing the page cannot stand. It runs once more when
+// the current run ends.
 fn run_tracked(mut e Effect) {
 	if e.disposed {
 		return
 	}
-	for c in e.cleanups {
-		c.detach(c.sig, e)
+	if e.running {
+		e.again = true
+		return
 	}
-	e.cleanups = []
-	// An effect always tracks its own reads, even when it is created or re-run
-	// from inside another effect's untracked region.
-	saved_untracked := vcsr_untracked
-	vcsr_untracked = 0
-	push_effect(e)
-	e.action(e.ctx)
-	vcsr_effect_stack.pop()
-	vcsr_untracked = saved_untracked
+	e.running = true
+	for runs := 0; true; runs++ {
+		if runs > max_reruns {
+			eprintln('vcsr: an effect was triggered by its own run ${max_reruns} times in a row and stops here (does it set a signal it reads?)')
+			break
+		}
+		e.again = false
+		for c in e.cleanups {
+			c.detach(c.sig, e)
+		}
+		e.cleanups = []
+		// An effect always tracks its own reads, even when it is created or
+		// re-run from inside another effect's untracked region.
+		saved_untracked := vcsr_untracked
+		vcsr_untracked = 0
+		push_effect(e)
+		e.action(e.ctx)
+		vcsr_effect_stack.pop()
+		vcsr_untracked = saved_untracked
+		if !e.again || e.disposed {
+			break
+		}
+	}
+	e.running = false
 }
 
 // push_effect makes `e` the running effect. It takes `&Effect` rather than

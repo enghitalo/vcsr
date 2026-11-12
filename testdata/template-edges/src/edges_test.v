@@ -1,6 +1,6 @@
 // The GENERATED edges.gen.v on the native mock: it renders exactly the markup
-// Chrome renders (../expected.html, checked there by ../check.mjs), and its
-// @if/@for anchors follow their signals.
+// Chrome renders (../expected.html, checked there by ../check.mjs), its @if
+// chains show the branch that holds and its @for anchors follow their signals.
 module main
 
 import os
@@ -13,14 +13,25 @@ fn test_native_render_matches_the_browser() {
 	assert dom.html() == expected
 }
 
-fn test_if_and_for_anchors_follow_their_signals() {
+fn test_if_rows_and_for_anchors_follow_their_signals() {
 	mut e := Edges{}
 	dom := e.view()
 	e.toggle()
 	e.add()
 	html := dom.html()
-	assert html.contains('<section class="if"><!--@if false--><button')
+	assert html.contains('<section class="if"><!----><button')
 	assert html.contains('<ul class="for"><!--@for 3--></ul>')
 	e.first.set('<Grace>')
 	assert dom.html().contains('<p class="who">Hello, &lt;Grace&gt; Lovelace!</p>')
+	// the chain shows its @else row, the table row is gone, and the SVG rows
+	// keep the case of their names
+	assert dom.html().contains('<p class="chain">a <u>no &lt;Grace&gt;</u><!----> z</p>')
+	assert dom.html().contains('<table class="rows"><tbody><!----></tbody></table>')
+	assert dom.html().contains('<linearGradient gradientUnits="userSpaceOnUse"></linearGradient><!----></svg>')
+	e.n.set(301)
+	assert dom.html().contains('<p class="chain">a <i>big</i><!----> z</p>')
+	e.toggle()
+	assert dom.html().contains('<p class="chain">a <b>yes</b><!----> z</p>')
+	assert dom.html().contains('<tbody><tr><td>301</td></tr><!----></tbody>')
+	assert dom.html().contains('<circle cx="5" cy="5" r="3"></circle><!----></svg>')
 }

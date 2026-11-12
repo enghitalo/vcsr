@@ -9,7 +9,7 @@
 module main
 
 import vcsr { signal }
-import vcsr.runtime { SlotDesc, Template, bind_attr, bind_event, bind_if_ctx, bind_list_ctx, bind_text, bind_value, to_str }
+import vcsr.runtime { SlotDesc, Template, View, bind_attr, bind_event, bind_event_ctx, bind_if_ctx, bind_list_ctx, bind_text, bind_text_ctx, bind_value, bind_value_ctx, to_str }
 
 // The counter, exactly as codegen would emit it: two text slots reading one
 // signal + a click handler that writes it. The full clone → bind → patch loop.
@@ -71,36 +71,10 @@ fn test_attr_binding_follows_signal() {
 	assert dom.html().contains('<span class="off">')
 }
 
-// @if and @for slots are ANCHORS: an empty comment in the container (what
-// slots/codegen emit, #28). Until roadmap items 4/5 render their rows, the
-// binding keeps its expression live and shows it on the anchor; it never
-// touches an element (#16: a comment has no style or attributes).
-struct Flag {
-mut:
-	on &vcsr.Signal[bool]
-}
-
-fn flag_on(ctx voidptr) bool {
-	f := unsafe { &Flag(ctx) }
-	return f.on.get()
-}
-
-fn test_if_anchor_shows_the_live_condition() {
-	mut f := Flag{
-		on: signal(false)
-	}
-	tpl := Template{
-		html:  '<p><!----></p>'
-		slots: [SlotDesc{ kind: .cond, path: [], anchor: 0 }]
-	}
-	mut ins := tpl.instance()
-	bind_if_ctx(mut ins, 0, voidptr(&f), flag_on)
-	dom := ins.view()
-	assert dom.html() == '<p><!--@if false--></p>'
-	f.on.set(true)
-	assert dom.html() == '<p><!--@if true--></p>'
-}
-
+// A @for slot is an ANCHOR: an empty comment in the container (what
+// slots/codegen emit, #28). Until roadmap item 5 renders its rows, the binding
+// keeps its expression live and shows it on the anchor; it never touches an
+// element (#16: a comment has no style or attributes).
 fn test_two_way_value_binding() {
 	mut name := signal('alice')
 	tpl := Template{
@@ -380,4 +354,360 @@ fn test_classes_leave_owned_classes_and_dedupe() {
 	t.on.set(true)
 	t.kind.set('y')
 	assert dom.html() == '<section class="btn x y"></section>'
+}
+
+// --- @if: rows that come and go (roadmap 4) -------------------------------------
+
+// Mail is a component as codegen sees one: signals, and top-level fns that take
+// it as a `voidptr` ctx. The templates below are what codegen emits for
+//
+//   <section>
+//     <p @if="n == 0" class="empty">none</p>
+//     <p @else-if="n == 1" class="one">one <button @click="more">+</button></p>
+//     <p @else class="many">{{ n }} <input @bind="note"><b @if="note != ''">{{ note }}</b></p>
+//   </section>
+@[heap]
+struct Mail {
+mut:
+	n     &vcsr.Signal[int]    = unsafe { nil }
+	note  &vcsr.Signal[string] = unsafe { nil }
+	built []string // the rows built, in order
+}
+
+fn mail(n int) &Mail {
+	return &Mail{
+		n:    signal(n)
+		note: signal('')
+	}
+}
+
+const mail_tpl = Template{
+	html:  '<section><!----></section>'
+	slots: [SlotDesc{ kind: .cond, path: [], anchor: 0 }]
+}
+
+const mail_empty_tpl = Template{
+	html:  '<p class="empty">none</p>'
+	slots: []
+}
+
+const mail_one_tpl = Template{
+	html:  '<p class="one">one <button>+</button></p>'
+	slots: [SlotDesc{ kind: .event, path: [0], name: 'click' }]
+}
+
+const mail_many_tpl = Template{
+	html:  '<p class="many"><!----> <input><!----></p>'
+	slots: [SlotDesc{
+		kind:   .text
+		path:   []
+		anchor: 0
+	}, SlotDesc{
+		kind: .bind
+		path: [0]
+	}, SlotDesc{
+		kind:   .cond
+		path:   []
+		anchor: 1
+	}]
+}
+
+const mail_note_tpl = Template{
+	html:  '<b></b>'
+	slots: [SlotDesc{ kind: .text, path: [] }]
+}
+
+fn mail_pick(ctx voidptr) int {
+	mut m := unsafe { &Mail(ctx) }
+	if m.n.get() == 0 {
+		return 0
+	}
+	if m.n.get() == 1 {
+		return 1
+	}
+	if m.n.get() < 0 {
+		return -1 // as a chain with no @else: nothing holds
+	}
+	return 2
+}
+
+fn mail_more(ctx voidptr) {
+	mut m := unsafe { &Mail(ctx) }
+	m.n.set(m.n.get() + 1)
+}
+
+fn mail_n(ctx voidptr) string {
+	mut m := unsafe { &Mail(ctx) }
+	return to_str(m.n.get())
+}
+
+fn mail_note(ctx voidptr) string {
+	mut m := unsafe { &Mail(ctx) }
+	return m.note.get()
+}
+
+fn mail_set_note(ctx voidptr, v string) {
+	mut m := unsafe { &Mail(ctx) }
+	m.note.set(v)
+}
+
+fn mail_has_note(ctx voidptr) int {
+	mut m := unsafe { &Mail(ctx) }
+	return if m.note.get() != '' { 0 } else { -1 }
+}
+
+fn mail_note_view(ctx voidptr, branch int) View {
+	mut ins := mail_note_tpl.instance()
+	bind_text_ctx(mut ins, 0, ctx, mail_note)
+	return ins.view()
+}
+
+fn mail_build(ctx voidptr, branch int) View {
+	mut m := unsafe { &Mail(ctx) }
+	m.built << ['empty', 'one', 'many'][branch]
+	match branch {
+		0 {
+			mut ins := mail_empty_tpl.instance()
+			return ins.view()
+		}
+		1 {
+			mut ins := mail_one_tpl.instance()
+			bind_event_ctx(mut ins, 0, ctx, mail_more)
+			return ins.view()
+		}
+		else {
+			mut ins := mail_many_tpl.instance()
+			bind_text_ctx(mut ins, 0, ctx, mail_n)
+			bind_value_ctx(mut ins, 1, ctx, mail_note, mail_set_note)
+			bind_if_ctx(mut ins, 2, ctx, mail_has_note, mail_note_view)
+			return ins.view()
+		}
+	}
+}
+
+fn mail_view(m &Mail) View {
+	mut ins := mail_tpl.instance()
+	bind_if_ctx(mut ins, 0, voidptr(m), mail_pick, mail_build)
+	return ins.view()
+}
+
+// only the branch that holds is on the page, right before the anchor; the
+// anchor comment itself stays empty
+fn test_if_renders_the_branch_that_holds() {
+	mut m := mail(0)
+	dom := mail_view(m)
+	assert dom.html() == '<section><p class="empty">none</p><!----></section>'
+	m.n.set(1)
+	assert dom.html() == '<section><p class="one">one <button>+</button></p><!----></section>'
+	m.n.set(7)
+	assert dom.html() == '<section><p class="many">7<!----> <input><!----></p><!----></section>'
+	m.n.set(-1)
+	assert dom.html() == '<section><!----></section>' // no branch holds, no @else
+	m.n.set(0)
+	assert dom.html() == '<section><p class="empty">none</p><!----></section>'
+}
+
+// a row is built when its branch starts to hold, not each time its condition
+// is read: a write that keeps the branch leaves the row (and its state) alone
+fn test_if_keeps_the_row_while_its_branch_holds() {
+	mut m := mail(5)
+	dom := mail_view(m)
+	dom.input('input', 'typed')
+	m.n.set(6)
+	m.n.set(7)
+	assert m.built == ['many']
+	assert dom.text('.many') == '7 typed' // the row re-patched its own text (and shows the note)
+	assert dom.value_of('input') == 'typed' // and kept what the user typed
+}
+
+// the bindings of a row are live: an event inside it runs its handler, which
+// here swaps the row for another branch
+fn test_events_and_bindings_inside_a_row_are_live() {
+	mut m := mail(1)
+	dom := mail_view(m)
+	dom.dispatch('.one button', 'click')
+	assert m.n.peek() == 2
+	assert dom.count('.one') == 0 && dom.count('.many') == 1
+	// a nested @if inside the row follows its own condition
+	assert dom.count('.many b') == 0
+	dom.input('.many input', 'hi')
+	assert dom.html() == '<section><p class="many">2<!----> <input><b>hi</b><!----></p><!----></section>'
+	dom.input('.many input', '')
+	assert dom.count('.many b') == 0
+}
+
+// a row that goes away gives back all it took: its effects (the signals it
+// read have no subscriber left), its DOM listeners and its node handles, and
+// so do the rows inside it
+fn test_a_row_that_goes_away_leaves_nothing_behind() {
+	mut m := mail(0)
+	mut dom := mail_view(m)
+	handles := runtime.live_handles()
+	listeners := runtime.live_listeners()
+	for _ in 0 .. 3 {
+		m.n.set(9)
+		dom.input('.many input', 'note') // shows the nested row too
+		assert runtime.live_handles() > handles
+		assert runtime.live_listeners() > listeners
+		assert m.note.subscriber_count() == 3 // the input, the nested @if, its text
+		m.n.set(0)
+		assert runtime.live_handles() == handles
+		assert runtime.live_listeners() == listeners
+		assert m.note.subscriber_count() == 0
+		assert m.n.subscriber_count() == 1 // the @if chain itself
+		m.note.set('')
+	}
+	// disposing the view takes its rows with it
+	m.n.set(9)
+	dom.input('.many input', 'note')
+	dom.dispose()
+	assert m.n.subscriber_count() == 0 && m.note.subscriber_count() == 0
+	assert runtime.live_listeners() == listeners
+	dom.dispose() // a second dispose is a no-op
+	assert runtime.live_listeners() == listeners
+}
+
+fn one_row(m &Mail) View {
+	mut ins := mail_one_tpl.instance()
+	bind_event_ctx(mut ins, 0, voidptr(m), mail_more)
+	return ins.view()
+}
+
+// a listener of a view that went away does not run, though the DOM still calls
+// it (the browser runs the listeners of a node that an earlier listener of the
+// same event removed) — not even once a new view's listener took over its id
+fn test_a_listener_of_a_view_that_went_away_does_not_run() {
+	mut m := mail(5)
+	mut old := one_row(m)
+	old.dispatch('button', 'click')
+	assert m.n.peek() == 6 // live: the handler runs
+	old.dispose()
+	old.dispatch('button', 'click') // what the DOM does to a removed node's listener
+	assert m.n.peek() == 6
+	listeners := runtime.live_listeners()
+	new := one_row(m) // its listener takes the id `old` just gave back
+	assert runtime.live_listeners() == listeners + 1
+	old.dispatch('button', 'click')
+	assert m.n.peek() == 6 // the old node does not run the new view's handler
+	new.dispatch('button', 'click')
+	assert m.n.peek() == 7
+}
+
+// --- a handler that runs while a row leaves the page -----------------------------
+//
+// Taking a focused node off the page blurs it there and then, so `blur` and
+// `focusout` handlers above it run in the middle of the block's work.
+
+fn mail_reset(ctx voidptr) {
+	mut m := unsafe { &Mail(ctx) }
+	m.n.set(0)
+}
+
+// the handler changes the condition the block is acting on: the block finishes
+// its change, then acts on the new value. No row is left over.
+fn test_a_condition_changed_while_its_row_leaves_is_picked_again() {
+	mut m := mail(5)
+	tpl := Template{
+		html:  '<section><!----></section>'
+		slots: [SlotDesc{
+			kind: .event
+			path: []
+			name: 'focusout'
+		}, SlotDesc{
+			kind:   .cond
+			path:   []
+			anchor: 0
+		}]
+	}
+	mut ins := tpl.instance()
+	bind_event_ctx(mut ins, 0, voidptr(m), mail_reset)
+	bind_if_ctx(mut ins, 1, voidptr(m), mail_pick, mail_build)
+	dom := ins.view()
+	handles := runtime.live_handles()
+	dom.focus('.many input')
+	m.n.set(1) // the `many` row leaves: its input blurs, the handler sets n = 0
+	assert dom.html() == '<section><p class="empty">none</p><!----></section>'
+	assert m.built == ['many', 'one', 'empty']
+	assert runtime.live_handles() == handles - 3 // `many` held 4 nodes, `empty` holds 1
+}
+
+@[heap]
+struct Nest {
+mut:
+	outer &vcsr.Signal[bool] = unsafe { nil }
+	edit  &vcsr.Signal[bool] = unsafe { nil }
+}
+
+const nest_outer_tpl = Template{
+	html:  '<div class="outer"><!----></div>'
+	slots: [SlotDesc{ kind: .cond, path: [], anchor: 0 }]
+}
+
+const nest_edit_tpl = Template{
+	html:  '<p class="edit"><input></p>'
+	slots: []
+}
+
+const nest_show_tpl = Template{
+	html:  '<p class="show">saved</p>'
+	slots: []
+}
+
+fn nest_outer_pick(ctx voidptr) int {
+	mut n := unsafe { &Nest(ctx) }
+	return if n.outer.get() { 0 } else { -1 }
+}
+
+fn nest_edit_pick(ctx voidptr) int {
+	mut n := unsafe { &Nest(ctx) }
+	return if n.edit.get() { 0 } else { 1 }
+}
+
+fn nest_edit_build(ctx voidptr, branch int) View {
+	mut ins := if branch == 0 { nest_edit_tpl.instance() } else { nest_show_tpl.instance() }
+	return ins.view()
+}
+
+fn nest_outer_build(ctx voidptr, branch int) View {
+	mut ins := nest_outer_tpl.instance()
+	bind_if_ctx(mut ins, 0, ctx, nest_edit_pick, nest_edit_build)
+	return ins.view()
+}
+
+fn nest_close(ctx voidptr) {
+	mut n := unsafe { &Nest(ctx) }
+	n.outer.set(false)
+}
+
+// the handler disposes the view the block itself is in: the block stops there
+// (its anchor is gone), instead of putting its next row before a dead anchor
+fn test_a_block_disposed_while_its_row_leaves_stops() {
+	mut n := &Nest{
+		outer: signal(true)
+		edit:  signal(true)
+	}
+	tpl := Template{
+		html:  '<section><!----></section>'
+		slots: [SlotDesc{
+			kind: .event
+			path: []
+			name: 'focusout'
+		}, SlotDesc{
+			kind:   .cond
+			path:   []
+			anchor: 0
+		}]
+	}
+	base := runtime.live_handles()
+	mut ins := tpl.instance()
+	bind_event_ctx(mut ins, 0, voidptr(n), nest_close)
+	bind_if_ctx(mut ins, 1, voidptr(n), nest_outer_pick, nest_outer_build)
+	mut dom := ins.view()
+	assert dom.html() == '<section><div class="outer"><p class="edit"><input></p><!----></div><!----></section>'
+	dom.focus('.edit input')
+	n.edit.set(false) // the edit row leaves → focusout → the outer row is disposed
+	assert dom.html() == '<section><!----></section>'
+	assert n.edit.subscriber_count() == 0
+	dom.dispose()
+	assert runtime.live_handles() == base
 }

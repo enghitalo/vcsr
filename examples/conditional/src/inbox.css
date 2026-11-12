@@ -1,0 +1,12 @@
+.inbox { padding: 1.25rem 1.5rem; border-radius: 12px; background: white; box-shadow: 0 1px 4px rgb(0 0 0 / 0.12); }
+h2 { margin: 0 0 0.5rem; }
+.status { margin: 0 0 1rem; padding: 0.4rem 0.7rem; border-radius: 8px; background: rgb(238, 240, 244); }
+.one { background: rgb(222, 236, 255); }
+.many { background: rgb(255, 232, 214); font-weight: 600; }
+.actions { display: flex; gap: 0.5rem; }
+button { font: inherit; padding: 0.35rem 0.8rem; border-radius: 8px; border: 1px solid rgb(200, 204, 212); background: white; cursor: pointer; }
+.draft { margin-top: 1rem; padding: 0.9rem; border-radius: 8px; border: 1px dashed rgb(170, 176, 188); display: grid; gap: 0.6rem; }
+.subject { font: inherit; padding: 0.35rem 0.5rem; }
+.hint { margin: 0; color: rgb(150, 90, 0); }
+.preview { margin: 0; }
+.sent { margin: 1rem 0 0; color: rgb(20, 120, 60); }

@@ -33,7 +33,7 @@ pub enum SlotKind {
 	attr    // an attribute value follows an expression (`name`)
 	event   // a DOM event runs a handler (`name` = event, e.g. 'click')
 	bind    // two-way: value follows an expression AND writes back on input
-	cond    // @if: an anchor; its row shows while the expression is true (roadmap 4)
+	cond    // @if: an anchor; the branch of the chain that holds renders before it
 	list    // @for: an anchor; a keyed list of rows (roadmap 5)
 	toggle  // class:name: class `name` is on while the expression is true
 	classes // :class: the classes the expression names, beside the static ones
@@ -49,13 +49,17 @@ pub:
 	name   string // attribute name (attr) or event name (event); else ''
 }
 
-// Template is a component's compiled form: the static skeleton + the slot table,
-// plus its scoped stylesheet, which instance() adds to the page once.
+// Template is a compiled template (a component's, or a row's): the static
+// skeleton + the slot table, plus the component's scoped stylesheet, which
+// instance() adds to the page once. `wrap` is 'svg' or 'math' for a row whose
+// root is an SVG or MathML element: the skeleton is parsed inside one, since
+// `<circle>` on its own is an unknown HTML element.
 pub struct Template {
 pub:
 	html  string
 	slots []SlotDesc
 	css   string
+	wrap  string
 }
 
 __global (
@@ -91,14 +95,9 @@ fn class_diff(old string, new string, owned string) ([]string, []string) {
 	return o.filter(it !in n && it !in keep), n.filter(it !in o)
 }
 
-// cond_anchor_text and list_anchor_text are what an @if / @for anchor comment
-// reads while the runtime cannot render their rows yet (roadmap items 4 and 5):
-// the live condition and item count, so the binding is observable on both
-// backends (`<!--@if true-->`, `<!--@for 3-->`) and never touches an element.
-fn cond_anchor_text(on bool) string {
-	return if on { '@if true' } else { '@if false' }
-}
-
+// list_anchor_text is what a @for anchor comment reads while the runtime cannot
+// render its rows yet (roadmap item 5): the live item count, so the binding is
+// observable on both backends (`<!--@for 3-->`) and never touches an element.
 fn list_anchor_text(n int) string {
 	return '@for ${n}'
 }

@@ -235,3 +235,48 @@ fn test_effect_disposed_mid_run_subscribes_to_nothing() {
 	p.b.set(11)
 	assert p.runs == 2
 }
+
+// --- an effect triggered by its own run -------------------------------------------
+
+@[heap]
+struct Trail {
+mut:
+	n    &vcsr.Signal[int] = unsafe { nil }
+	log  []string
+	stop int // the run stops setting `n` once it reaches this
+}
+
+fn sets_what_it_reads(ctx voidptr) {
+	mut t := unsafe { &Trail(ctx) }
+	n := t.n.get()
+	t.log << 'start ${n}'
+	if n < t.stop {
+		t.n.set(n + 1)
+	}
+	t.log << 'end ${n}'
+}
+
+// an effect whose run sets a signal it reads runs again AFTER that run, never
+// inside it: each run is whole (a block of rows relies on this)
+fn test_effect_triggered_by_its_own_run_runs_again_after_it() {
+	mut t := &Trail{
+		n:    signal(0)
+		stop: 2
+	}
+	effect_handle_ctx(sets_what_it_reads, voidptr(t))
+	assert t.log == ['start 0', 'end 0', 'start 1', 'end 1', 'start 2', 'end 2']
+	t.log = []
+	t.n.set(5)
+	assert t.log == ['start 5', 'end 5']
+}
+
+// an effect that never settles is stopped, not run forever
+fn test_effect_that_never_settles_is_stopped() {
+	mut t := &Trail{
+		n:    signal(0)
+		stop: 1_000_000
+	}
+	effect_handle_ctx(sets_what_it_reads, voidptr(t))
+	assert t.log.len == 2 * 101 // the first run and 100 more, then it is stopped
+	assert t.n.peek() == 101
+}

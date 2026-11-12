@@ -1,8 +1,9 @@
 <!-- The edge cases the review of PR #15 found (#16–#33). Both checks compare
      the render with ../expected.html. -->
 <main class="edges">
-  <!-- #16 #28: @if/@for mount; their rows render at roadmap 4/5, until then
-       the anchor shows the live condition and count -->
+  <!-- #16 #28: @if renders the branch that holds before its (empty) anchor;
+       @for mounts, and until its rows render (roadmap 5) its anchor shows the
+       live count -->
   <section class="if"><p @if="open">shown</p><button class="toggle" @click="toggle">toggle</button></section>
   <ul class="for"><li @for="x in items">{{ x }}</li></ul>
   <button class="add" @click="add">add</button>
@@ -53,4 +54,12 @@
   <button class="go" @click="go('/about/${first.get()}')">go</button>
   <ul class="range"><li @for="i in 0..n">{{ i }}</li></ul>
   <p class="bom">&#xFEFF;{{ n }}</p>
+
+  <!-- roadmap 4: an @if chain between text, with a comment and whitespace
+       between its branches; a row that is a table row, and rows in <svg>
+       (parsed inside one, or they would not be SVG elements) -->
+  <p class="chain">a <b @if="open">yes</b> <!-- c --> <i @else-if="n > 300">big</i>
+    <u @else>no {{ first }}</u> z</p>
+  <table class="rows"><tbody><tr @if="open"><td>{{ n }}</td></tr></tbody></table>
+  <svg class="pic" viewBox="0 0 10 10"><circle @if="open" cx="5" cy="5" :r="n / 100"></circle><linearGradient @else gradientUnits="userSpaceOnUse"></linearGradient></svg>
 </main>

@@ -74,6 +74,10 @@ pub struct CompiledTemplate {
 pub mut:
 	html  string
 	slots []SlotDesc
+	// wrap is 'svg' or 'math' for a row whose root element is SVG or MathML: the
+	// browser only reads `<circle>` as SVG inside an `<svg>`, so the skeleton is
+	// parsed inside one
+	wrap string
 }
 
 @[params]
@@ -95,21 +99,24 @@ pub fn compile(tree ast.Tree, opt CompileOpt) !CompiledTemplate {
 	if root.cond != none || root.each != none || root.is_else {
 		return error('the root element <${root.tag}> of a template cannot have @if, @else or @for: wrap it in an element')
 	}
-	return compile_node(root, opt.scope_attr)!
+	return compile_node(root, opt.scope_attr, '')!
 }
 
-fn compile_node(root ast.Node, scope string) !CompiledTemplate {
+// compile_node compiles `root` as a template of its own: the component's, or a
+// row's. `ns` is the foreign content it sits in ('svg', 'math', or '' for HTML).
+fn compile_node(root ast.Node, scope string, ns string) !CompiledTemplate {
 	mut sl := []SlotDesc{}
-	html := serialize(root, []int{}, scope, mut sl)!
+	html := serialize(root, []int{}, scope, ns, mut sl)!
 	return CompiledTemplate{
 		html:  html
 		slots: sl
+		wrap:  if root.foreign && root.tag.to_lower() !in ['svg', 'math'] { ns } else { '' }
 	}
 }
 
-// serialize emits the static HTML for `node` (placed at `path`) and appends any
-// slots it contributes to `sl`.
-fn serialize(node ast.Node, path []int, scope string, mut sl []SlotDesc) !string {
+// serialize emits the static HTML for `node` (placed at `path`, inside foreign
+// content `ns`) and appends any slots it contributes to `sl`.
+fn serialize(node ast.Node, path []int, scope string, ns string, mut sl []SlotDesc) !string {
 	if node.kind == .component {
 		return anchor_html // the root of a @for/@if row (the rows don't render yet)
 	}
@@ -179,6 +186,15 @@ fn serialize(node ast.Node, path []int, scope string, mut sl []SlotDesc) !string
 		return s // void elements have no children and no closing tag
 	}
 	tag := node.tag.to_lower()
+	// what the children sit in: <svg>/<math> start foreign content, and
+	// <foreignObject> holds HTML again (as parser.parse tracks it)
+	inner_ns := if tag in ['svg', 'math'] {
+		tag
+	} else if node.foreign && tag == 'foreignobject' {
+		''
+	} else {
+		ns
+	}
 	first_slot := sl.len
 	children := node.children.filter(it.kind != .comment) // user comments don't ship
 	has_interp := children.any(it.kind == .interpolation)
@@ -232,7 +248,7 @@ fn serialize(node ast.Node, path []int, scope string, mut sl []SlotDesc) !string
 				&& !child.is_else {
 				mut cp := path.clone()
 				cp << ei
-				s += serialize(child, cp, scope, mut sl)!
+				s += serialize(child, cp, scope, inner_ns, mut sl)!
 				ei++
 				continue
 			}
@@ -256,7 +272,7 @@ fn serialize(node ast.Node, path []int, scope string, mut sl []SlotDesc) !string
 					anchor:      ai
 					source_expr: ea.source_expr
 					key_expr:    ea.key_expr
-					row:         compile_node(strip_each(child), scope)!
+					row:         compile_node(strip_each(child), scope, inner_ns)!
 				}
 			} else if c := child.cond {
 				// @if: the branch that holds renders at the anchor. Its @else-if /
@@ -275,7 +291,7 @@ fn serialize(node ast.Node, path []int, scope string, mut sl []SlotDesc) !string
 					k = n + 1
 					elses << ElseBranch{
 						cond_expr: if ec := e.cond { ec.expr } else { '' }
-						row:       compile_node(strip_cond(e), scope)!
+						row:       compile_node(strip_cond(e), scope, inner_ns)!
 					}
 					if e.cond == none {
 						break // @else ends the chain
@@ -289,7 +305,7 @@ fn serialize(node ast.Node, path []int, scope string, mut sl []SlotDesc) !string
 					path:      path.clone()
 					anchor:    ai
 					cond_expr: c.expr
-					row:       compile_node(strip_cond(child), scope)!
+					row:       compile_node(strip_cond(child), scope, inner_ns)!
 					elses:     elses
 				}
 			} else if child.is_else {

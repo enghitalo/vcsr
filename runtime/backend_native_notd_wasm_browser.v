@@ -77,7 +77,7 @@ fn (mut n Node) set_text(s string) {
 // materialize clones the skeleton and resolves every slot's node.
 fn materialize(t Template) (NodeRef, []NodeRef) {
 	add_style(t.css) // the page's stylesheets: see styles()
-	mut root := build_tree(t.html)
+	mut root := build_tree(t)
 	mut slots := []NodeRef{cap: t.slots.len}
 	for d in t.slots {
 		mut n := slot_node(root, d)
@@ -164,10 +164,51 @@ fn dom_insert_before(r NodeRef, anchor NodeRef) {
 	n.parent = par
 }
 
-// dom_remove takes the node out of its parent (a no-op if it has none).
+// dom_remove takes the node out of its parent (a no-op if it has none). Like
+// the browser, it first blurs the focused node if that is going with it, while
+// it is still on the page: the handlers of its ancestors run right here.
 fn dom_remove(r NodeRef) {
 	mut n := node_of(r)
+	if vcsr_focused != unsafe { nil } && n.contains(vcsr_focused) {
+		blur()
+	}
 	n.detach()
+}
+
+__global (
+	vcsr_focused &Node = unsafe { nil } // the mock's document.activeElement
+)
+
+// focus moves the focus to `n`, as a click or a Tab does.
+fn focus(n &Node) {
+	if voidptr(vcsr_focused) == voidptr(n) {
+		return
+	}
+	if vcsr_focused != unsafe { nil } {
+		blur()
+	}
+	vcsr_focused = unsafe { n }
+	fire(n, 'focus')
+	fire(n, 'focusin')
+}
+
+fn blur() {
+	lost := vcsr_focused
+	vcsr_focused = unsafe { nil }
+	fire(lost, 'blur')
+	fire(lost, 'focusout')
+}
+
+// contains reports whether `other` is `n` or inside it.
+fn (n &Node) contains(other &Node) bool {
+	mut cur := unsafe { other }
+	for cur != unsafe { nil } {
+		if voidptr(cur) == voidptr(n) {
+			return true
+		}
+		cur = cur.parent
+	}
+	return false
 }
 
 fn (mut n Node) detach() {
@@ -315,13 +356,20 @@ pub fn (ins Instance) value_of(i int) string {
 
 // build_tree parses the static skeleton into a node tree the way the browser
 // does (parser.parse_html), so the element-child indexing matches the emitted
-// paths and the text matches the page. vcsr emitted the skeleton, so one that
-// does not parse is a bug in vcsr: fail loudly.
-fn build_tree(html string) &Node {
+// paths and the text matches the page. A skeleton whose root is SVG or MathML
+// is parsed inside `<svg>` / `<math>` (t.wrap), as the host does. vcsr emitted
+// the skeleton, so one that does not parse is a bug in vcsr: fail loudly.
+fn build_tree(t Template) &Node {
+	html := if t.wrap == '' { t.html } else { '<${t.wrap}>${t.html}</${t.wrap}>' }
 	tree := parser.parse_html(html) or {
 		panic('vcsr: the native mock cannot parse a compiled skeleton (${err.msg()}): ${html}')
 	}
-	return convert(tree.root)
+	mut root := convert(tree.root)
+	if t.wrap != '' {
+		root = element_child(root, 0)
+		root.parent = unsafe { nil }
+	}
+	return root
 }
 
 // convert turns an AST element into a mock Node, preserving child ORDER: static

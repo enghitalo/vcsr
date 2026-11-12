@@ -322,3 +322,61 @@ fn test_raw_text_keeps_its_braces() {
 	css := '@media (x){@supports (y){.a{.b{color:red}}}}'
 	assert compile('<div><style>${css}</style></div>').html == '<div><style>${css}</style></div>'
 }
+
+// --- @if / @else-if / @else chains (roadmap 4) -----------------------------------
+
+fn test_a_chain_is_one_cond_slot_with_one_anchor() {
+	ct := compile('<div><p @if="a">1</p><p @else-if="b">{{ n }}</p><p @else>3</p><b>after</b></div>')
+	assert ct.html == '<div><!----><b>after</b></div>'
+	assert ct.slots.len == 1
+	s := ct.slots[0]
+	assert s.kind == SlotKind.cond && s.anchor == 0 && s.path == []int{}
+	assert s.cond_expr == 'a' && s.row.html == '<p>1</p>'
+	assert s.elses.map(it.cond_expr) == ['b', '']
+	assert s.elses.map(it.row.html) == ['<p></p>', '<p>3</p>']
+	// a branch's bindings are slots of ITS row, with paths from the row's root
+	assert s.elses[0].row.slots.len == 1 && s.elses[0].row.slots[0].kind == SlotKind.text
+	assert s.elses[0].row.slots[0].path == []int{}
+}
+
+fn test_the_whitespace_and_comments_between_branches_go_with_the_chain() {
+	ct := compile('<p>a <b @if="x">yes</b> <!-- or --> <i @else>no</i> z</p>')
+	assert ct.html == '<p>a <!----> z</p>'
+	assert ct.slots.len == 1 && ct.slots[0].elses.len == 1
+	// with no @else next, the whitespace after an @if stays
+	assert compile('<p><b @if="x">yes</b> <i>no</i></p>').html == '<p><!----> <i>no</i></p>'
+}
+
+fn test_two_chains_in_one_container_get_their_own_anchors() {
+	ct := compile('<div><p @if="a">1</p><p @else>2</p><p @if="b">3</p><b>x</b><p @if="c">4</p><p @else>5</p></div>')
+	assert ct.html == '<div><!----><!----><b>x</b><!----></div>'
+	assert ct.slots.map(it.anchor) == [0, 1, 2]
+	assert ct.slots.map(it.elses.len) == [1, 0, 1]
+}
+
+fn test_a_row_can_hold_a_chain_of_its_own() {
+	ct := compile('<div><section @if="open"><p @if="a">1</p><p @else>2</p><button @click="go">x</button></section></div>')
+	row := ct.slots[0].row
+	assert row.html == '<section><!----><button>x</button></section>'
+	assert row.slots.map(it.kind) == [SlotKind.cond, .event]
+	assert row.slots[0].row.html == '<p>1</p>' && row.slots[0].elses[0].row.html == '<p>2</p>'
+}
+
+fn test_rows_carry_the_scope_attribute() {
+	tree := parser.parse_template('<div><p @if="a">1</p><p @else><b>2</b></p></div>') or {
+		panic(err)
+	}
+	ct := slots.compile(tree, scope_attr: 'data-s-x') or { panic(err) }
+	assert ct.slots[0].row.html == '<p data-s-x>1</p>'
+	assert ct.slots[0].elses[0].row.html == '<p data-s-x><b data-s-x>2</b></p>'
+}
+
+fn test_a_row_inside_svg_or_math_is_parsed_inside_one() {
+	ct := compile('<div><svg><circle @if="a" r="1"></circle><g><rect @if="b"></rect></g><foreignObject><p @if="c">html</p></foreignObject></svg><math><mi @if="d">x</mi></math><svg @if="e"></svg></div>')
+	rows := ct.slots.map(it.row)
+	assert rows.map(it.html) == ['<circle r="1"></circle>', '<rect></rect>', '<p>html</p>', '<mi>x</mi>',
+		'<svg></svg>']
+	// <circle>/<rect> are SVG only inside an <svg>; the <p> under <foreignObject>
+	// is HTML again; an <svg> starts SVG by itself
+	assert rows.map(it.wrap) == ['svg', 'svg', '', 'math', '']
+}

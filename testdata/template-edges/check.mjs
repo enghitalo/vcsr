@@ -13,11 +13,20 @@ export default async (page, { ok }) => {
   ok(html === expected, 'renders exactly expected.html, as the native mock does'
     + (html === expected ? '' : `\n       got:      ${html}\n       expected: ${expected}`));
 
+  const ns = (sel) => page.$eval(`#app ${sel}`, (e) => e.namespaceURI.split('/').pop());
+  ok(await ns('.pic circle') === 'svg', 'a row inside <svg> is an SVG element');
+  ok(await page.$eval('#app .rows', (t) => t.rows.length) === 1, 'a <tr> row is a row of its table');
+
   await page.click('#app .toggle');
   await page.click('#app .add');
   const after = await app();
-  ok(after.includes('<!--@if false-->') && after.includes('<ul class="for"><!--@for 3--></ul>'),
-    '#16 #28: @if/@for mounted, and their anchors follow the signals');
+  ok(after.includes('<section class="if"><!----><button') && after.includes('<ul class="for"><!--@for 3--></ul>'),
+    '#16 #28: the @if row is gone, and the @for anchor follows its signal');
+  ok(after.includes('<p class="chain">a <u>no Ada</u><!----> z</p>')
+    && after.includes('<table class="rows"><tbody><!----></tbody></table>')
+    && after.includes('<linearGradient gradientUnits="userSpaceOnUse"></linearGradient><!----></svg>'),
+    'each chain shows its @else row (the SVG one keeps the case of its names)');
+  ok(await ns('.pic linearGradient') === 'svg', 'the @else row inside <svg> is an SVG element too');
 
   await page.fill('#app .first', 'Margaret');
   await page.fill('#app .last', 'Ham');

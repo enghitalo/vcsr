@@ -15,7 +15,7 @@ module runtime
 #include "vcsr_host.h"
 
 // --- host DOM ABI (imports; see vcsr_host.h) --------------------------------
-fn C.host_register_template(html &u8, len int) int
+fn C.host_register_template(html &u8, len int, wrap &u8, wl int) int
 fn C.host_clone(tpl int) int
 fn C.host_slot_at(root int, path voidptr, n int) int
 fn C.host_anchor_at(node int, k int) int
@@ -95,7 +95,7 @@ fn template_handle(t Template) int {
 			return r.handle
 		}
 	}
-	h := C.host_register_template(t.html.str, t.html.len)
+	h := C.host_register_template(t.html.str, t.html.len, t.wrap.str, t.wrap.len)
 	vcsr_templates << Registered{
 		html:   voidptr(t.html.str)
 		handle: h

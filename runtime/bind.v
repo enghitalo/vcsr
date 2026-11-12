@@ -366,26 +366,76 @@ pub fn bind_classes_ctx(mut ins Instance, i int, ctx voidptr, get fn (ctx voidpt
 	ins.own.effects << vcsr.effect_handle_ctx(patch_classes, voidptr(b))
 }
 
+// --- blocks: rows that come and go -----------------------------------------------
+
 @[heap]
 struct IfBind {
-	node NodeRef
-	ctx  voidptr
-	get  fn (ctx voidptr) bool = unsafe { nil }
+	anchor NodeRef
+	ctx    voidptr
+	pick   fn (ctx voidptr) int              = unsafe { nil }
+	build  fn (ctx voidptr, branch int) View = unsafe { nil }
+mut:
+	shown int = -1 // the branch on the page; -1: none
+	row   View // its view, while one is shown
+	gone  bool // the view that holds this block was disposed
 }
 
-// patch_if writes the live condition onto the @if anchor comment (the row
-// itself renders at roadmap 4; see cond_anchor_text).
+// patch_if puts the branch `pick` chooses on the page, right before the anchor,
+// in place of the one that was there.
 fn patch_if(p voidptr) {
-	b := unsafe { &IfBind(p) }
-	dom_set_text(b.node, cond_anchor_text(b.get(b.ctx)))
+	mut b := unsafe { &IfBind(p) }
+	branch := b.pick(b.ctx)
+	if branch == b.shown {
+		return
+	}
+	if b.shown >= 0 {
+		b.shown = -1
+		b.row.dispose()
+		// taking a row off the page can run a handler somewhere else (a focused
+		// node that is removed fires `blur` and `focusout`). If that disposed
+		// the view this block is in, the anchor is gone too.
+		if b.gone {
+			return
+		}
+	}
+	if branch < 0 {
+		return
+	}
+	// the row's bindings are effects of their own; nothing else that building
+	// the row reads is a reason to pick a branch again
+	vcsr.untrack_begin()
+	row := b.build(b.ctx, branch)
+	vcsr.untrack_end()
+	dom_insert_before(row.root, b.anchor)
+	b.row = row
+	b.shown = branch
 }
 
-// bind_if_ctx keeps @if anchor `i`'s condition `get(ctx)` live.
-pub fn bind_if_ctx(mut ins Instance, i int, ctx voidptr, get fn (ctx voidptr) bool) {
+// drop_if is what the view that holds the block does when it goes away. The
+// row leaves the page with that view, so it is not taken off it here.
+fn drop_if(p voidptr) {
+	mut b := unsafe { &IfBind(p) }
+	b.gone = true
+	if b.shown >= 0 {
+		b.shown = -1
+		b.row.own.drop(b.row.root, false)
+	}
+}
+
+// bind_if_ctx renders an @if / @else-if / @else chain at anchor `i`.
+// `pick(ctx)` says which branch holds (its index in the chain, or -1 for
+// none), and `build(ctx, branch)` makes that branch's view. Only the branch
+// that holds exists: the one it replaces is disposed.
+pub fn bind_if_ctx(mut ins Instance, i int, ctx voidptr, pick fn (ctx voidptr) int, build fn (ctx voidptr, branch int) View) {
 	b := &IfBind{
-		node: ins.own.slots[i]
-		ctx:  ctx
-		get:  get
+		anchor: ins.own.slots[i]
+		ctx:    ctx
+		pick:   pick
+		build:  build
+	}
+	ins.own.blocks << Block{
+		drop: drop_if
+		p:    voidptr(b)
 	}
 	ins.own.effects << vcsr.effect_handle_ctx(patch_if, voidptr(b))
 }

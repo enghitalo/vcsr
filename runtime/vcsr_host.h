@@ -8,7 +8,8 @@
 #define VCSR_IMPORT(name) __attribute__((import_module("env"), import_name(#name)))
 
 // element creation / template
-VCSR_IMPORT(host_register_template) int  host_register_template(const unsigned char* html, int len);
+// (`wrap` is "svg" or "math" for a skeleton to parse inside that element, else empty)
+VCSR_IMPORT(host_register_template) int  host_register_template(const unsigned char* html, int len, const unsigned char* wrap, int wl);
 VCSR_IMPORT(host_clone)             int  host_clone(int tpl);
 VCSR_IMPORT(host_slot_at)           int  host_slot_at(int root, const int* path, int n);
 // anchors: the k-th comment child of an element (an `<!---->` slot anchor), or a

@@ -239,41 +239,13 @@ pub fn (c &Component) codegen() !Generated {
 	b.write_string('module main\n\n')
 	b.write_string('import vcsr.runtime\n\n')
 
-	// the static skeleton + slot table, embedded as a plain const
-	b.write_string('const __${lower}_tpl = runtime.Template{\n')
-	b.write_string("\thtml:  '${esc(c.tmpl.html)}'\n")
-	b.write_string('\tslots: [\n')
-	for s in c.tmpl.slots {
-		b.write_string('\t\truntime.SlotDesc{ kind: .${slot_kind_name(s.kind)}, path: ${render_path(s.path)}')
-		if s.anchor >= 0 {
-			b.write_string(', anchor: ${s.anchor}')
-		}
-		if s.name != '' {
-			b.write_string(", name: '${esc(s.name)}'")
-		}
-		b.write_string(' },\n')
-	}
-	b.write_string('\t]\n')
-	if c.style_src != '' {
-		// injected once per component by instance() (host_add_style on wasm)
-		b.write_string("\tcss:   '${esc(c.style_src)}'\n")
-	}
-	b.write_string('}\n\n')
-
-	// per-slot helpers: TOP-LEVEL fns (closure-free, so they run on wasm — see
-	// signal.v / docs/WEB-API-SUPPORT.md). Each takes the component as a `voidptr`
-	// ctx, casts it back, and evaluates the bound expression.
-	for i, s in c.tmpl.slots {
-		c.emit_slot_helper(mut b, i, s)
-	}
+	c.emit_template(mut b, '', c.tmpl)
 
 	// view(): clone the template once, wire each slot to the reactive runtime via
 	// the closure-free bind_*_ctx API, passing the receiver as the ctx pointer.
 	b.write_string('pub fn (mut ${recv} ${c.name}) view() runtime.View {\n')
 	b.write_string('\tmut ins := __${lower}_tpl.instance()\n')
-	for i, s in c.tmpl.slots {
-		c.emit_bind(mut b, recv, i, s)
-	}
+	c.emit_binds(mut b, '', c.tmpl, 'voidptr(&${recv})')
 	b.write_string('\treturn ins.view()\n')
 	b.write_string('}\n\n')
 
@@ -285,92 +257,202 @@ pub fn (c &Component) codegen() !Generated {
 	return Generated{
 		filename:              '${lower}.gen.v'
 		source:                b.str()
-		compiles_with_stock_v: !c.tmpl.slots.any(uses_comptime_builtin(it)) // no `$vui`/`$css`/… → stock V compiles it
+		compiles_with_stock_v: !uses_comptime_builtin(c.tmpl) // no `$vui`/`$css`/… → stock V compiles it
 	}
 }
 
-// emit_bind writes one closure-free runtime binding call for slot `i`: the
-// receiver is passed as the ctx pointer (`voidptr(&recv)`) and the per-slot
-// top-level helper fn (emitted by emit_slot_helper) is referenced by name.
-fn (c &Component) emit_bind(mut b strings.Builder, recv string, i int, s slots.SlotDesc) {
-	lower := c.name.to_lower()
-	ctx := 'voidptr(&${recv})'
-	match s.kind {
-		.text {
-			b.write_string('\truntime.bind_text_ctx(mut ins, ${i}, ${ctx}, ${lower}_slot${i}_get)\n')
+// emit_template writes one template: the component's own (`id` is '') or the
+// row of a block (`r2_` is the row of slot 2, `r2e0_` its first @else branch,
+// `r2_r0_` a row inside that row). First the static skeleton + slot table,
+// embedded as a plain const; then what each slot binds to: TOP-LEVEL fns
+// (closure-free, so they run on wasm — see signal.v / docs/WEB-API-SUPPORT.md)
+// that take the component as a `voidptr` ctx.
+fn (c &Component) emit_template(mut b strings.Builder, id string, ct slots.CompiledTemplate) {
+	b.write_string('const __${c.name.to_lower()}_${id}tpl = runtime.Template{\n')
+	b.write_string("\thtml:  '${esc(ct.html)}'\n")
+	b.write_string('\tslots: [\n')
+	for s in ct.slots {
+		b.write_string('\t\truntime.SlotDesc{ kind: .${slot_kind_name(s.kind)}, path: ${render_path(s.path)}')
+		if s.anchor >= 0 {
+			b.write_string(', anchor: ${s.anchor}')
 		}
-		.attr {
-			b.write_string("\truntime.bind_attr_ctx(mut ins, ${i}, '${esc(s.name)}', ${ctx}, ${lower}_slot${i}_get)\n")
+		if s.name != '' {
+			b.write_string(", name: '${esc(s.name)}'")
 		}
-		.event {
-			b.write_string('\truntime.bind_event_ctx(mut ins, ${i}, ${ctx}, ${lower}_slot${i}_evt)\n')
-		}
-		.bind {
-			b.write_string('\truntime.bind_value_ctx(mut ins, ${i}, ${ctx}, ${lower}_slot${i}_get, ${lower}_slot${i}_set)\n')
-		}
-		.cond {
-			b.write_string('\truntime.bind_if_ctx(mut ins, ${i}, ${ctx}, ${lower}_slot${i}_get)\n')
-		}
-		.list {
-			b.write_string('\truntime.bind_list_ctx(mut ins, ${i}, ${ctx}, ${lower}_slot${i}_get)\n')
-		}
-		.toggle {
-			b.write_string('\truntime.bind_toggle_ctx(mut ins, ${i}, ${ctx}, ${lower}_slot${i}_get)\n')
-		}
-		.classes {
-			b.write_string('\truntime.bind_classes_ctx(mut ins, ${i}, ${ctx}, ${lower}_slot${i}_get)\n')
+		b.write_string(' },\n')
+	}
+	b.write_string('\t]\n')
+	if id == '' && c.style_src != '' {
+		// injected once per component by instance() (host_add_style on wasm)
+		b.write_string("\tcss:   '${esc(c.style_src)}'\n")
+	}
+	if ct.wrap != '' {
+		b.write_string("\twrap:  '${ct.wrap}'\n")
+	}
+	b.write_string('}\n\n')
+
+	for i, s in ct.slots {
+		if s.kind == .cond {
+			c.emit_if(mut b, id, i, s)
+		} else {
+			c.emit_slot_helper(mut b, id, i, s)
 		}
 	}
 }
 
-// emit_slot_helper writes the TOP-LEVEL helper fn(s) for slot `i`. They cast the
-// `voidptr` ctx back to the component and evaluate the bound expression — the
-// closure-free equivalent of the old `fn [mut recv] () {...}` capture, so the
-// generated code runs on wasm (where a capturing closure traps; see signal.v).
-fn (c &Component) emit_slot_helper(mut b strings.Builder, i int, s slots.SlotDesc) {
-	lower := c.name.to_lower()
-	recv := c.recv()
-	cast := '\tmut ${recv} := unsafe { &${c.name}(ctxp) }\n'
-	match s.kind {
-		.text {
-			b.write_string('fn ${lower}_slot${i}_get(ctxp voidptr) string {\n${cast}')
-			b.write_string('\treturn ${c.text_value(s)}\n}\n\n')
-		}
-		.attr {
-			b.write_string('fn ${lower}_slot${i}_get(ctxp voidptr) string {\n${cast}')
-			b.write_string('\treturn runtime.to_str(${c.qualify(s.expr, true)})\n}\n\n')
-		}
-		.event {
-			b.write_string('fn ${lower}_slot${i}_evt(ctxp voidptr) {\n${cast}')
-			if is_bare_ident(s.handler) && c.has_method(s.handler) {
-				b.write_string('\t${recv}.${s.handler}()\n}\n\n')
-			} else {
-				b.write_string('\t${c.qualify(s.handler, false)}\n}\n\n')
+// emit_binds writes the closure-free runtime binding calls for the slots of
+// template `id`, in a fn that holds its clone as `ins` and the component as
+// the ctx pointer `ctx`.
+fn (c &Component) emit_binds(mut b strings.Builder, id string, ct slots.CompiledTemplate, ctx string) {
+	for i, s in ct.slots {
+		slot := '${c.name.to_lower()}_${id}slot${i}'
+		match s.kind {
+			.text {
+				b.write_string('\truntime.bind_text_ctx(mut ins, ${i}, ${ctx}, ${slot}_get)\n')
+			}
+			.attr {
+				b.write_string("\truntime.bind_attr_ctx(mut ins, ${i}, '${esc(s.name)}', ${ctx}, ${slot}_get)\n")
+			}
+			.event {
+				b.write_string('\truntime.bind_event_ctx(mut ins, ${i}, ${ctx}, ${slot}_evt)\n')
+			}
+			.bind {
+				b.write_string('\truntime.bind_value_ctx(mut ins, ${i}, ${ctx}, ${slot}_get, ${slot}_set)\n')
+			}
+			.cond {
+				b.write_string('\truntime.bind_if_ctx(mut ins, ${i}, ${ctx}, ${slot}_pick, ${slot}_build)\n')
+			}
+			.list {
+				b.write_string('\truntime.bind_list_ctx(mut ins, ${i}, ${ctx}, ${slot}_get)\n')
+			}
+			.toggle {
+				b.write_string('\truntime.bind_toggle_ctx(mut ins, ${i}, ${ctx}, ${slot}_get)\n')
+			}
+			.classes {
+				b.write_string('\truntime.bind_classes_ctx(mut ins, ${i}, ${ctx}, ${slot}_get)\n')
 			}
 		}
-		.bind {
-			b.write_string('fn ${lower}_slot${i}_get(ctxp voidptr) string {\n${cast}')
-			b.write_string('\treturn runtime.to_str(${c.qualify(s.target_expr, true)})\n}\n\n')
-			b.write_string('fn ${lower}_slot${i}_set(ctxp voidptr, v string) {\n${cast}')
-			b.write_string('\t${c.qualify(s.target_expr.trim_space() + '.set', false)}(v)\n}\n\n')
+	}
+}
+
+// emit_fn writes a top-level helper `fn <sig> {…}` that takes the component as
+// `ctxp voidptr`. It casts it back only when `body` names the receiver: the
+// closure-free equivalent of capturing it, with no unused variable left over.
+fn (c &Component) emit_fn(mut b strings.Builder, sig string, body string) {
+	recv := c.recv()
+	b.write_string('fn ${sig} {\n')
+	if bind.tokens(body).any(it.kind == .ident && it.text == recv) {
+		b.write_string('\tmut ${recv} := unsafe { &${c.name}(ctxp) }\n')
+	}
+	b.write_string('\t${body}\n}\n\n')
+}
+
+// emit_slot_helper writes the helper fn(s) slot `i` of template `id` binds to:
+// they evaluate the slot's expression against the component.
+fn (c &Component) emit_slot_helper(mut b strings.Builder, id string, i int, s slots.SlotDesc) {
+	slot := '${c.name.to_lower()}_${id}slot${i}'
+	match s.kind {
+		.text {
+			c.emit_fn(mut b, '${slot}_get(ctxp voidptr) string', 'return ${c.text_value(s)}')
 		}
-		.cond {
-			b.write_string('fn ${lower}_slot${i}_get(ctxp voidptr) bool {\n${cast}')
-			b.write_string('\treturn ${c.qualify(s.cond_expr, true)}\n}\n\n')
+		.attr, .classes {
+			c.emit_fn(mut b, '${slot}_get(ctxp voidptr) string', 'return runtime.to_str(${c.qualify(s.expr, true)})')
+		}
+		.event {
+			call := if is_bare_ident(s.handler) && c.has_method(s.handler) {
+				'${c.recv()}.${s.handler}()'
+			} else {
+				c.qualify(s.handler, false)
+			}
+			c.emit_fn(mut b, '${slot}_evt(ctxp voidptr)', call)
+		}
+		.bind {
+			c.emit_fn(mut b, '${slot}_get(ctxp voidptr) string', 'return runtime.to_str(${c.qualify(s.target_expr, true)})')
+			c.emit_fn(mut b, '${slot}_set(ctxp voidptr, v string)', c.qualify(s.target_expr.trim_space() +
+				'.set', false) + '(v)')
 		}
 		.list {
-			b.write_string('fn ${lower}_slot${i}_get(ctxp voidptr) int {\n${cast}')
-			b.write_string('\treturn ${c.list_count(s.source_expr)}\n}\n\n')
+			c.emit_fn(mut b, '${slot}_get(ctxp voidptr) int', 'return ${c.list_count(s.source_expr)}')
 		}
 		.toggle {
-			b.write_string('fn ${lower}_slot${i}_get(ctxp voidptr) bool {\n${cast}')
-			b.write_string('\treturn ${c.qualify(s.expr, true)}\n}\n\n')
+			c.emit_fn(mut b, '${slot}_get(ctxp voidptr) bool', 'return ${c.qualify(s.expr, true)}')
 		}
-		.classes {
-			b.write_string('fn ${lower}_slot${i}_get(ctxp voidptr) string {\n${cast}')
-			b.write_string('\treturn runtime.to_str(${c.qualify(s.expr, true)})\n}\n\n')
+		.cond {} // see emit_if
+	}
+}
+
+// Branch is one branch of an @if chain: its condition ('' for @else), its row,
+// and the id of the row's template.
+struct Branch {
+	cond string
+	row  slots.CompiledTemplate
+	id   string
+}
+
+// renders is false for a branch whose element is a child component: it leaves
+// only its anchor, and nothing mounts there until child components render
+// (roadmap 7).
+fn (br Branch) renders() bool {
+	return br.row.html != slots.anchor_html
+}
+
+// emit_if writes what the @if chain at slot `i` of template `id` binds to: each
+// branch's row template and the fn that builds its view, then `pick` (which
+// branch holds, by its index in the chain, -1 for none) and `build`.
+fn (c &Component) emit_if(mut b strings.Builder, id string, i int, s slots.SlotDesc) {
+	lower := c.name.to_lower()
+	row_id := '${id}r${i}'
+	mut chain := [Branch{s.cond_expr, s.row, '${row_id}_'}]
+	for k, e in s.elses {
+		chain << Branch{e.cond_expr, e.row, '${row_id}e${k}_'}
+	}
+	for br in chain {
+		if !br.renders() {
+			continue
+		}
+		c.emit_template(mut b, br.id, br.row)
+		b.write_string('fn ${lower}_${br.id}view(ctxp voidptr) runtime.View {\n')
+		b.write_string('\tmut ins := __${lower}_${br.id}tpl.instance()\n')
+		c.emit_binds(mut b, br.id, br.row, 'ctxp')
+		b.write_string('\treturn ins.view()\n}\n\n')
+	}
+
+	mut pick := []string{}
+	for n, br in chain {
+		branch := if br.renders() { '${n}' } else { '-1 // a child component: nothing to show yet' }
+		if br.cond == '' {
+			pick << 'return ${branch}'
+		} else {
+			pick << 'if ${c.qualify(br.cond, true)} {\n\t\treturn ${branch}\n\t}'
 		}
 	}
+	if chain.last().cond != '' {
+		pick << 'return -1'
+	}
+	c.emit_fn(mut b, '${lower}_${id}slot${i}_pick(ctxp voidptr) int', pick.join('\n\t'))
+
+	mut arms := []int{} // the branches that render, by index in the chain…
+	mut calls := []string{} // …and the call that builds each one's view
+	for n, br in chain {
+		if br.renders() {
+			arms << n
+			calls << '${lower}_${br.id}view(ctxp)'
+		}
+	}
+	b.write_string('fn ${lower}_${id}slot${i}_build(ctxp voidptr, branch int) runtime.View {\n')
+	if calls.len == 0 {
+		b.write_string('\treturn runtime.View{}\n')
+	} else if calls.len == 1 {
+		b.write_string('\treturn ${calls[0]}\n')
+	} else {
+		b.write_string('\treturn match branch {\n')
+		for k in 0 .. calls.len - 1 {
+			b.write_string('\t\t${arms[k]} { ${calls[k]} }\n')
+		}
+		b.write_string('\t\telse { ${calls.last()} }\n')
+		b.write_string('\t}\n')
+	}
+	b.write_string('}\n\n')
 }
 
 // text_value renders a text slot's value as a V string expression: its literal
@@ -737,21 +819,27 @@ fn esc(s string) string {
 	return s.replace('\\', '\\\\').replace("'", "\\'").replace('$', '\\$')
 }
 
-// uses_comptime_builtin reports whether a slot's expressions, the only code the
-// template puts in the generated file, use a compile-time builtin (`$vui`,
-// `$embed_file`, `$if`, …): a `$` in code followed by a name. `$` inside a string
-// literal (`'$USD'`) is text; vcsr's own code and the escaped template text never
-// contain one.
-fn uses_comptime_builtin(s slots.SlotDesc) bool {
-	mut exprs := s.text_exprs()
-	exprs << [s.expr, s.handler, s.target_expr, s.cond_expr, s.source_expr, s.key_expr]
-	for e in exprs {
-		toks := bind.tokens(e)
-		for k := 0; k + 1 < toks.len; k++ {
-			if toks[k].kind == .punct && toks[k].text == '$'
-				&& toks[k + 1].kind in [.ident, .keyword, .member] {
-				return true
+// uses_comptime_builtin reports whether a template's expressions (its rows'
+// too), the only code the template puts in the generated file, use a
+// compile-time builtin (`$vui`, `$embed_file`, `$if`, …): a `$` in code followed
+// by a name. `$` inside a string literal (`'$USD'`) is text; vcsr's own code and
+// the escaped template text never contain one.
+fn uses_comptime_builtin(ct slots.CompiledTemplate) bool {
+	for s in ct.slots {
+		mut exprs := s.text_exprs()
+		exprs << [s.expr, s.handler, s.target_expr, s.cond_expr, s.source_expr, s.key_expr]
+		exprs << s.elses.map(it.cond_expr)
+		for e in exprs {
+			toks := bind.tokens(e)
+			for k := 0; k + 1 < toks.len; k++ {
+				if toks[k].kind == .punct && toks[k].text == '$'
+					&& toks[k + 1].kind in [.ident, .keyword, .member] {
+					return true
+				}
 			}
+		}
+		if uses_comptime_builtin(s.row) || s.elses.any(uses_comptime_builtin(it.row)) {
+			return true
 		}
 	}
 	return false

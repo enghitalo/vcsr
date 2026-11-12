@@ -38,7 +38,7 @@ export async function boot(wasmUrl = './core.wasm') {
   const mem = () => exp.memory;
   const rd = (p, l) => td.decode(new Uint8Array(mem().buffer, p, l));
 
-  const T = [];                          // parsed skeletons: int -> <template>
+  const T = [];                          // parsed skeletons: int -> the node holding the root
   const H = [];                          // handle table: int -> DOM node
   const free = [];                       // handles given back, reused first
   const ref = (o) => {
@@ -59,12 +59,16 @@ export async function boot(wasmUrl = './core.wasm') {
     },
     // templates: the host's HTML parser builds each skeleton once (the module
     // registers a skeleton once, and keeps it for as long as it runs)
-    host_register_template(p, l) {
+    // A row whose root is SVG or MathML is parsed inside <svg> / <math> (`wrap`):
+    // on its own, `<circle>` would be an unknown HTML element.
+    host_register_template(p, l, wp, wl) {
       const t = document.createElement('template');
-      t.innerHTML = rd(p, l).trim();
-      T.push(t); return T.length - 1;
+      const html = rd(p, l).trim(), wrap = rd(wp, wl);
+      t.innerHTML = wrap ? `<${wrap}>${html}</${wrap}>` : html;
+      T.push(wrap ? t.content.firstElementChild : t.content);   // what holds the root
+      return T.length - 1;
     },
-    host_clone(t) { return ref(T[t].content.firstElementChild.cloneNode(true)); },
+    host_clone(t) { return ref(T[t].firstElementChild.cloneNode(true)); },
     // walk element children by the integer path (DOM .children is element-only)
     host_slot_at(root, pathPtr, n) {
       const dv = new DataView(mem().buffer);

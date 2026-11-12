@@ -1,0 +1,24 @@
+<!-- Of an @if / @else-if / @else chain, only the branch that holds is on the
+     page. The draft is an @if block with a chain of its own inside. -->
+<section class="inbox">
+  <h2>Inbox</h2>
+
+  <p @if="unread == 0" class="status empty">No new mail.</p>
+  <p @else-if="unread == 1" class="status one">One new message.</p>
+  <p @else class="status many">{{ unread }} new messages.</p>
+
+  <div class="actions">
+    <button class="receive" @click="receive">Receive</button>
+    <button class="read" @click="read_all">Mark all read</button>
+    <button class="toggle" @click="toggle">{{ if open { 'Close' } else { 'Write' } }}</button>
+  </div>
+
+  <div @if="open" class="draft">
+    <input class="subject" @bind="subject" placeholder="Subject">
+    <p @if="subject == ''" class="hint">A subject helps.</p>
+    <p @else class="preview">Subject: <b>{{ subject }}</b></p>
+    <button class="send" @click="send">Send</button>
+  </div>
+
+  <p @if="sent > 0" class="sent">Sent: {{ sent }}</p>
+</section>
