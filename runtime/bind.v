@@ -384,7 +384,7 @@ mut:
 // in place of the one that was there.
 fn patch_if(p voidptr) {
 	mut b := unsafe { &IfBind(p) }
-	branch := b.pick(b.ctx)
+	mut branch := b.pick(b.ctx)
 	if branch == b.shown {
 		return
 	}
@@ -393,10 +393,12 @@ fn patch_if(p voidptr) {
 		b.row.dispose()
 		// taking a row off the page can run a handler somewhere else (a focused
 		// node that is removed fires `blur` and `focusout`). If that disposed
-		// the view this block is in, the anchor is gone too.
+		// the view this block is in, the anchor is gone too; if it changed what
+		// the conditions read, the branch picked before it may not hold any more.
 		if b.gone {
 			return
 		}
+		branch = b.pick(b.ctx)
 	}
 	if branch < 0 {
 		return

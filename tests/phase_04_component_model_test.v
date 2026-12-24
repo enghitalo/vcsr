@@ -330,7 +330,7 @@ fn test_a_signal_passed_as_mut_or_ref_stays_the_signal() {
 // and `a & b` the signal is read
 fn test_a_signal_after_an_and_operator_is_read() {
 	src := greet_src('<div><b @if="n > 0 && name != \'\'">a</b><i :title="n&&n">b</i><u :title="7 & n">c</u><u :title="label(n) &n">d</u></div>')
-	assert src.contains("if g.n.get() > 0 && g.name.get() != '' {")
+	assert src.contains("holds0 := g.n.get() > 0 && g.name.get() != ''")
 	assert src.contains('to_str(g.n.get()&&g.n.get())')
 	assert src.contains('to_str(7 & g.n.get())')
 	assert src.contains('to_str(g.label(g.n.get()) &g.n.get())')

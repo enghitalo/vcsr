@@ -187,10 +187,10 @@ fn serialize(node ast.Node, path []int, scope string, ns string, mut sl []SlotDe
 	}
 	tag := node.tag.to_lower()
 	// what the children sit in: <svg>/<math> start foreign content, and
-	// <foreignObject> holds HTML again (as parser.parse tracks it)
+	// <foreignObject>, <desc>, <mtext>… hold HTML again (as the parser tracks it)
 	inner_ns := if tag in ['svg', 'math'] {
 		tag
-	} else if node.foreign && tag == 'foreignobject' {
+	} else if node.foreign && parser.holds_html(tag) {
 		''
 	} else {
 		ns

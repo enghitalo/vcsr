@@ -69,4 +69,14 @@
   <p class="guard"><b @if="first != '' && items.len > 0">{{ items[0] }}</b></p>
   <button class="clear" @click="items.set([]string{})">clear</button>
   <p class="mixed"><Link @if="open" to="/">Home</Link><b @else>closed</b></p>
+
+  <!-- an <option> that comes and goes in a bound <select>; HTML inside an SVG
+       <desc>; the same markup as an SVG row and as an HTML row; `match` and `if`
+       as conditions; a handler above a row that types the row away; and a
+       handler that runs while a focused row leaves, and changes the conditions -->
+  <select class="lang" @bind="lang"><option value="en">EN</option><option @if="open" value="pt">PT</option></select>
+  <svg class="same"><desc>d <b @if="open">x</b></desc><a @if="open" class="l">hi</a></svg><a @if="open" class="l">hi</a>
+  <p class="match"><i @if="match n { 0 { true } else { open } }">m</i><u @else-if="if open { false } else { true }">i</u></p>
+  <div class="short" @input="counted"><input @if="q.len < 3" @bind="q"><b>{{ count }}</b></div>
+  <div class="swap" @focusout="items.set([]string{})"><button @if="edit" @click="edit.set(false)">done</button><b @else-if="items.len > 0">{{ items[0] }}</b></div>
 </main>

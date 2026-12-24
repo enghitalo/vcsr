@@ -484,6 +484,9 @@ fn test_else_follows_its_if_past_whitespace_and_comments_only() {
 fn test_else_takes_no_value_and_else_if_needs_one() {
 	expect_error('<div><p @if="a">1</p><p @else="b">2</p></div>', '@else', 'takes no value')
 	expect_error('<div><p @if="a">1</p><p @else-if>2</p></div>', '@else-if', 'needs a value')
+	// with a space it would be a plain @else beside an attribute called `if`
+	expect_error('<div><p @if="a">1</p><p @else if="b">2</p></div>', 'write @else-if')
+	expect_error('<div><p @if="a">1</p><Badge @else if="b"/></div>', 'write @else-if')
 	expect_error('<div><p @if="a">1</p><p @else-if=" ">2</p></div>', '@else-if', 'needs a value')
 }
 

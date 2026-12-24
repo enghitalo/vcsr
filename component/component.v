@@ -426,7 +426,10 @@ fn (c &Component) emit_if(mut b strings.Builder, id string, i int, s slots.SlotD
 		if br.cond == '' {
 			pick << 'return ${branch}'
 		} else {
-			pick << 'if ${c.qualify(br.cond, true)} {\n\t\treturn ${branch}\n\t}'
+			// through a variable: V takes no `match` or `if` expression as an
+			// if's condition
+			pick << 'holds${n} := ${c.qualify(br.cond, true)}'
+			pick << 'if holds${n} {\n\t\treturn ${branch}\n\t}'
 		}
 	}
 	if chain.last().cond != '' {

@@ -55,3 +55,33 @@ fn test_a_component_branch_leaves_only_the_anchor() {
 	e.toggle()
 	assert dom.html().contains('<p class="mixed"><!----></p>')
 }
+
+fn test_match_and_if_expressions_are_conditions() {
+	mut e := Edges{}
+	dom := e.view()
+	e.toggle()
+	assert dom.html().contains('<p class="match"><u>i</u><!----></p>')
+	e.n.set(0)
+	assert dom.html().contains('<p class="match"><i>m</i><!----></p>')
+}
+
+// the third letter takes the input off the page; its event still bubbles
+fn test_an_input_event_that_removes_its_row_still_bubbles() {
+	mut e := Edges{}
+	dom := e.view()
+	for v in ['a', 'ab', 'abc'] {
+		dom.input('.short input', v)
+	}
+	assert dom.html().contains('<div class="short"><!----><b>3</b></div>')
+}
+
+// the focused button leaves, `focusout` empties the list: the branch that held
+// when the change began holds no more, and is not built
+fn test_a_branch_that_stopped_holding_is_not_built() {
+	mut e := Edges{}
+	dom := e.view()
+	dom.focus('.swap button')
+	dom.dispatch('.swap button', 'click')
+	assert e.items.get().len == 0
+	assert dom.html().contains('<div class="swap"><!----></div>')
+}

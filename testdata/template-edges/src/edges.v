@@ -20,6 +20,10 @@ mut:
 	css   &Signal[string]   = signal('teal')
 	word  &Signal[string]   = signal('')
 	log   &Signal[string]   = signal('')
+	lang  &Signal[string]   = signal('pt')
+	q     &Signal[string]   = signal('')
+	count &Signal[int]      = signal(0)
+	edit  &Signal[bool]     = signal(true)
 }
 
 fn (mut e Edges) toggle() {
@@ -35,6 +39,10 @@ fn (mut e Edges) add() {
 // typed runs on @input: @bind has already written the new value
 fn (mut e Edges) typed() {
 	e.log.set('typed ${e.word.get()}')
+}
+
+fn (mut e Edges) counted() {
+	e.count.set(e.count.get() + 1)
 }
 
 // go is named like a V keyword

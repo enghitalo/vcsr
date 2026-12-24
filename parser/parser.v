@@ -62,13 +62,23 @@ pub fn is_void(tag string) bool {
 	return !is_component_name(tag) && lower(tag) in void_elements
 }
 
+// html_holders are the SVG and MathML elements whose children the browser reads
+// as HTML again.
+const html_holders = ['foreignobject', 'desc', 'title', 'mi', 'mo', 'mn', 'ms', 'mtext']
+
+// holds_html reports whether the children of `tag`, an SVG or MathML element, are
+// HTML.
+pub fn holds_html(tag string) bool {
+	return lower(tag) in html_holders
+}
+
 struct Parser {
 	src  string
 	html bool // HTML mode (parse_html): a skeleton, read the way a browser reads it
 mut:
 	pos      int
 	preserve int // depth of <pre>/<textarea>/<listing> ancestors: whitespace is kept inside them
-	foreign  int // depth of <svg>/<math> ancestors (0 again inside <foreignObject>)
+	foreign  int // depth of <svg>/<math> ancestors (0 again where holds_html)
 }
 
 // parse_template parses the contents of a `.html` template file into a Tree
@@ -260,6 +270,10 @@ fn (mut p Parser) parse_element() !ast.Node {
 		}
 	}
 
+	if node.is_else && node.cond == none
+		&& (node.attrs.any(it.name == 'if') || node.props.any(it.name == 'if')) {
+		return error('@else if on <${tag}> at ${p.at(open)}: write @else-if="…"')
+	}
 	if conds > 1 {
 		return error('<${tag}> at ${p.at(open)} takes one of @if, @else-if and @else, not several')
 	}
@@ -295,7 +309,7 @@ fn (mut p Parser) parse_element() !ast.Node {
 	saved := p.foreign
 	if l in ['svg', 'math'] {
 		p.foreign++
-	} else if foreign && l == 'foreignobject' {
+	} else if foreign && holds_html(l) {
 		p.foreign = 0 // its children are HTML again
 	}
 	if keep {

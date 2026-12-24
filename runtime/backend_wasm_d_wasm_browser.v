@@ -75,9 +75,12 @@ fn materialize(t Template) (NodeRef, []NodeRef) {
 	return root, slots
 }
 
-// Registered is a skeleton the host has parsed, named by where its text is.
+// Registered is a skeleton the host has parsed, named by where its text is and
+// what it was parsed inside: the C compiler merges equal literals, so an HTML
+// row and an SVG row with the same markup have their text in one place.
 struct Registered {
 	html   voidptr
+	wrap   string
 	handle int
 }
 
@@ -88,16 +91,17 @@ __global (
 // template_handle registers the skeleton with the host once: a list makes a
 // row per item out of the same Template, and the host should parse it once.
 // A Template is a const of the generated code, so the address of its text
-// names it (no string-keyed map, and no compare, on wasm).
+// (with its wrap) names it: no string-keyed map on wasm.
 fn template_handle(t Template) int {
 	for r in vcsr_templates {
-		if r.html == voidptr(t.html.str) {
+		if r.html == voidptr(t.html.str) && r.wrap == t.wrap {
 			return r.handle
 		}
 	}
 	h := C.host_register_template(t.html.str, t.html.len, t.wrap.str, t.wrap.len)
 	vcsr_templates << Registered{
 		html:   voidptr(t.html.str)
+		wrap:   t.wrap
 		handle: h
 	}
 	return h

@@ -304,13 +304,23 @@ const no_bubble = ['focus', 'blur', 'mouseenter', 'mouseleave', 'load', 'error',
 // they were when the event fired. A listener a previous one freed (its view
 // was disposed) does not run.
 fn fire(target &Node, event string) {
-	mut chain := [target]
+	run_path(event_path(target, event), event)
+}
+
+// event_path is the nodes `event` visits when it fires on `target`: the target,
+// then its ancestors at that moment if the event bubbles.
+fn event_path(target &Node, event string) []&Node {
+	mut path := [target]
 	if event !in no_bubble {
-		for chain.last().parent != unsafe { nil } {
-			chain << chain.last().parent
+		for path.last().parent != unsafe { nil } {
+			path << path.last().parent
 		}
 	}
-	for n in chain {
+	return path
+}
+
+fn run_path(path []&Node, event string) {
+	for n in path {
 		for h in n.on[event] or { []fn (){} } {
 			h() // closure handler
 		}
@@ -323,7 +333,10 @@ fn fire(target &Node, event string) {
 // type_into is a user typing `v` into a two-way-bound node: the value changes,
 // its writers run, then an `input` event fires (codegen registers @bind before
 // the element's own @input handlers, so the writer runs first, as here).
+// The event's path is set before the writers run: they may take the node off the
+// page, and the event still bubbles to the ancestors it had.
 fn type_into(mut n Node, v string) {
+	path := event_path(n, 'input')
 	n.value = v
 	if n.on_input != unsafe { nil } {
 		n.on_input(v) // closure writer
@@ -331,7 +344,7 @@ fn type_into(mut n Node, v string) {
 	for w in n.writers {
 		run_input_listener(w.id, w.gen, v)
 	}
-	fire(n, 'input')
+	run_path(path, 'input')
 }
 
 // dispatch fires `event` on slot `i` — what the host's event bridge does when

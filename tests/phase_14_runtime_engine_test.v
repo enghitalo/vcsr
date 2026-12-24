@@ -603,8 +603,9 @@ fn mail_reset(ctx voidptr) {
 	m.n.set(0)
 }
 
-// the handler changes the condition the block is acting on: the block finishes
-// its change, then acts on the new value. No row is left over.
+// the handler changes the condition the block is acting on: the block picks
+// again, so the row it was about to build, whose condition no longer holds, is
+// never built. No row is left over.
 fn test_a_condition_changed_while_its_row_leaves_is_picked_again() {
 	mut m := mail(5)
 	tpl := Template{
@@ -627,7 +628,7 @@ fn test_a_condition_changed_while_its_row_leaves_is_picked_again() {
 	dom.focus('.many input')
 	m.n.set(1) // the `many` row leaves: its input blurs, the handler sets n = 0
 	assert dom.html() == '<section><p class="empty">none</p><!----></section>'
-	assert m.built == ['many', 'one', 'empty']
+	assert m.built == ['many', 'empty'] // never `one`, whose condition no longer held
 	assert runtime.live_handles() == handles - 3 // `many` held 4 nodes, `empty` holds 1
 }
 

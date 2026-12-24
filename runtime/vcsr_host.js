@@ -24,6 +24,16 @@ function nthComment(el, k) {
   throw new Error(`vcsr: anchor ${k} not found in <${el.localName}>`);
 }
 
+// The value a two-way binding gave each <select>. A select can only hold the
+// value of an option it has, so when a row adds or takes an <option> it is given
+// its value again (and shows nothing while no option has it).
+const chosen = new WeakMap();
+function reselect(node, parent) {
+  if (node.localName !== 'option' && node.localName !== 'optgroup') return;
+  const s = parent.closest('select');
+  if (s && chosen.has(s)) s.value = chosen.get(s);
+}
+
 // node handles the modules on this page hold right now (see stats)
 let live = 0;
 
@@ -87,7 +97,11 @@ export async function boot(wasmUrl = './core.wasm') {
     // patches (textContent on an anchor comment sets its data)
     host_set_text(h, p, l) { H[h].textContent = rd(p, l); },
     host_set_attr(h, np, nl, vp, vl) { H[h].setAttribute(rd(np, nl), rd(vp, vl)); },
-    host_set_value(h, p, l) { H[h].value = rd(p, l); },
+    host_set_value(h, p, l) {
+      const n = H[h], v = rd(p, l);
+      if (n.localName === 'select') chosen.set(n, v);
+      n.value = v;
+    },
     host_toggle_class(h, np, nl, on) { H[h].classList.toggle(rd(np, nl), on !== 0); },
     host_add_style(p, l) {
       const s = document.createElement('style');
@@ -114,8 +128,13 @@ export async function boot(wasmUrl = './core.wasm') {
       const n = H[h], at = H[a], par = at.parentNode;
       if (par.moveBefore && n.isConnected && par.isConnected) par.moveBefore(n, at);
       else par.insertBefore(n, at);
+      reselect(n, par);
     },
-    host_remove(h) { H[h].remove(); },   // a no-op for a node that has no parent
+    host_remove(h) {   // a no-op for a node that has no parent
+      const n = H[h], par = n.parentNode;
+      n.remove();
+      if (par) reselect(n, par);
+    },
     // give handles back: the nodes are the browser's to collect from here on
     host_free(h) { unref(h); },
     host_free_all(p, n) {
