@@ -711,3 +711,53 @@ fn test_a_block_disposed_while_its_row_leaves_stops() {
 	dom.dispose()
 	assert runtime.live_handles() == base
 }
+
+// --- a condition guards its row -----------------------------------------------------
+
+// Guard is <section><p @if="on && items.len > 0">{{ items[0] }}</p></section>
+@[heap]
+struct Guard {
+mut:
+	on    &vcsr.Signal[bool]     = unsafe { nil }
+	items &vcsr.Signal[[]string] = unsafe { nil }
+}
+
+const guard_row_tpl = Template{
+	html:  '<p></p>'
+	slots: [SlotDesc{ kind: .text, path: [] }]
+}
+
+fn guard_pick(ctx voidptr) int {
+	mut g := unsafe { &Guard(ctx) }
+	return if g.on.get() && g.items.get().len > 0 { 0 } else { -1 }
+}
+
+fn guard_first(ctx voidptr) string {
+	mut g := unsafe { &Guard(ctx) }
+	return g.items.get()[0]
+}
+
+fn guard_build(ctx voidptr, branch int) View {
+	mut ins := guard_row_tpl.instance()
+	bind_text_ctx(mut ins, 0, ctx, guard_first)
+	return ins.view()
+}
+
+// a row's bindings may rely on the condition above them (`items.len > 0` guards
+// `items[0]`), so the @if acts on a write before they do, also after a write to
+// its other signal made it subscribe to `items` again, behind its own row
+fn test_a_condition_runs_before_the_row_it_guards() {
+	mut g := &Guard{
+		on:    signal(true)
+		items: signal(['a'])
+	}
+	mut ins := mail_tpl.instance()
+	bind_if_ctx(mut ins, 0, voidptr(g), guard_pick, guard_build)
+	dom := ins.view()
+	assert dom.html() == '<section><p>a</p><!----></section>'
+	g.on.set(true)
+	g.items.set([]string{})
+	assert dom.html() == '<section><!----></section>'
+	g.items.set(['b'])
+	assert dom.html() == '<section><p>b</p><!----></section>'
+}

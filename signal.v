@@ -54,6 +54,7 @@ struct ClosureBox {
 @[heap]
 pub struct Effect {
 mut:
+	order    u64 // creation order: a write runs its effects oldest first (see Signal.set)
 	action   fn (ctx voidptr) = unsafe { nil }
 	ctx      voidptr
 	box      &ClosureBox = unsafe { nil } // set only by the closure-API conveniences
@@ -68,6 +69,7 @@ mut:
 const max_reruns = 100
 
 __global (
+	vcsr_effect_count u64 // effects created so far
 	vcsr_effect_stack []&Effect
 	vcsr_untracked    int // >0 inside untrack_begin()/untrack_end(): reads do not subscribe
 )
@@ -89,7 +91,7 @@ pub fn untrack_end() {
 pub struct Signal[T] {
 mut:
 	val  T
-	subs []&Effect
+	subs []&Effect // oldest first (by Effect.order)
 }
 
 // signal creates a reactive cell holding `v`. It returns a HEAP reference so the
@@ -111,24 +113,34 @@ pub fn signal[T](v T) &Signal[T] {
 pub fn (mut s Signal[T]) get() T {
 	if vcsr_untracked == 0 && vcsr_effect_stack.len > 0 {
 		mut e := vcsr_effect_stack.last()
-		if !e.disposed && !s.has_sub(e) {
-			s.subs << e
-			e.cleanups << Cleanup{
-				sig:    voidptr(s)
-				detach: unsubscribe_signal[T]
+		if !e.disposed {
+			i := s.position(e)
+			if i == s.subs.len || s.subs[i].order != e.order {
+				s.subs.insert(i, e)
+				e.cleanups << Cleanup{
+					sig:    voidptr(s)
+					detach: unsubscribe_signal[T]
+				}
 			}
 		}
 	}
 	return s.val
 }
 
-fn (s &Signal[T]) has_sub(e &Effect) bool {
-	for x in s.subs {
-		if voidptr(x) == voidptr(e) {
-			return true
+// position is where effect `e` is, or belongs, among the subscribers: the index
+// of the first one that is not older than it.
+fn (s &Signal[T]) position(e &Effect) int {
+	mut lo := 0
+	mut hi := s.subs.len
+	for lo < hi {
+		mid := (lo + hi) / 2
+		if s.subs[mid].order < e.order {
+			lo = mid + 1
+		} else {
+			hi = mid
 		}
 	}
-	return false
+	return lo
 }
 
 // peek reads the value WITHOUT subscribing — use when you don't want a dependency.
@@ -145,11 +157,9 @@ pub fn (s &Signal[T]) subscriber_count() int {
 
 // unsubscribe removes effect `e` from this signal's subscribers.
 fn (mut s Signal[T]) unsubscribe(e &Effect) {
-	for i, x in s.subs {
-		if voidptr(x) == voidptr(e) {
-			s.subs.delete(i)
-			return
-		}
+	i := s.position(e)
+	if i < s.subs.len && s.subs[i].order == e.order {
+		s.subs.delete(i)
 	}
 }
 
@@ -162,7 +172,10 @@ fn unsubscribe_signal[T](sig voidptr, e &Effect) {
 	s.unsubscribe(e)
 }
 
-// set writes the value and re-runs every subscribed effect.
+// set writes the value and re-runs every subscribed effect, oldest first. An
+// effect that creates others (an @if building its row) is older than they are,
+// so it runs before them and disposes the ones that must not see the new value:
+// under `@if="items.len > 0"`, `{{ items[0] }}` never runs on an empty list.
 pub fn (mut s Signal[T]) set(v T) {
 	s.val = v
 	for mut e in s.subs.clone() {
@@ -175,6 +188,17 @@ pub fn (mut s Signal[T]) update(f fn (T) T) {
 	s.set(f(s.val))
 }
 
+// new_effect makes an effect that has not run yet.
+fn new_effect(action fn (ctx voidptr), ctx voidptr, box &ClosureBox) &Effect {
+	vcsr_effect_count++
+	return &Effect{
+		order:  vcsr_effect_count
+		action: action
+		ctx:    ctx
+		box:    box
+	}
+}
+
 // --- effects: closure-free (codegen target) ---------------------------------
 
 // effect_ctx runs `action(ctx)` immediately, tracking the signals it reads, and
@@ -182,20 +206,14 @@ pub fn (mut s Signal[T]) update(f fn (T) T) {
 // its context — closure-free, so it runs on wasm. Use effect_handle_ctx to get a
 // disposable handle.
 pub fn effect_ctx(action fn (ctx voidptr), ctx voidptr) {
-	mut e := &Effect{
-		action: action
-		ctx:    ctx
-	}
+	mut e := new_effect(action, ctx, unsafe { nil })
 	run_tracked(mut e)
 }
 
 // effect_handle_ctx is effect_ctx that returns the &Effect, so an owner (a
 // component instance) can dispose it on unmount — see (mut Effect) dispose.
 pub fn effect_handle_ctx(action fn (ctx voidptr), ctx voidptr) &Effect {
-	mut e := &Effect{
-		action: action
-		ctx:    ctx
-	}
+	mut e := new_effect(action, ctx, unsafe { nil })
 	run_tracked(mut e)
 	return e
 }
@@ -210,11 +228,7 @@ pub fn effect(f fn ()) {
 	mut box := &ClosureBox{
 		f: f
 	}
-	mut e := &Effect{
-		action: run_closure_box
-		ctx:    voidptr(box)
-		box:    box
-	}
+	mut e := new_effect(run_closure_box, voidptr(box), box)
 	run_tracked(mut e)
 }
 
@@ -224,11 +238,7 @@ pub fn effect_handle(f fn ()) &Effect {
 	mut box := &ClosureBox{
 		f: f
 	}
-	mut e := &Effect{
-		action: run_closure_box
-		ctx:    voidptr(box)
-		box:    box
-	}
+	mut e := new_effect(run_closure_box, voidptr(box), box)
 	run_tracked(mut e)
 	return e
 }
