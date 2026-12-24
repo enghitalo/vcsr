@@ -10,7 +10,7 @@
 //   v -enable-globals test tests/phase_12_runtime_signals_test.v
 module main
 
-import vcsr { effect, effect_handle, effect_handle_ctx, signal, untrack_begin, untrack_end }
+import vcsr { effect, effect_handle, effect_handle_ctx, signal, untrack_begin, untrack_end, view_effect_ctx }
 
 fn test_get_set_update() {
 	mut s := signal(10)
@@ -279,4 +279,91 @@ fn test_effect_that_never_settles_is_stopped() {
 	effect_handle_ctx(sets_what_it_reads, voidptr(t))
 	assert t.log.len == 2 * 101 // the first run and 100 more, then it is stopped
 	assert t.n.peek() == 101
+}
+
+// --- the order effects run in ------------------------------------------------------
+
+@[heap]
+struct Order {
+mut:
+	a   &vcsr.Signal[int] = unsafe { nil }
+	b   &vcsr.Signal[int] = unsafe { nil }
+	log []string
+}
+
+fn first_writes_b(ctx voidptr) {
+	mut o := unsafe { &Order(ctx) }
+	a := o.a.get()
+	o.log << 'first ${a}'
+	o.b.set(a * 10)
+}
+
+fn second_reads_a(ctx voidptr) {
+	mut o := unsafe { &Order(ctx) }
+	o.log << 'second ${o.a.get()}'
+}
+
+fn third_reads_both(ctx voidptr) {
+	mut o := unsafe { &Order(ctx) }
+	o.log << 'third ${o.a.get()} ${o.b.get()}'
+}
+
+// a write made by an effect queues what it triggers: the older effects still
+// waiting for the first write run before, and each effect runs once
+fn test_a_write_inside_an_effect_keeps_the_order() {
+	mut o := &Order{
+		a: signal(1)
+		b: signal(0)
+	}
+	effect_handle_ctx(first_writes_b, voidptr(o))
+	effect_handle_ctx(second_reads_a, voidptr(o))
+	effect_handle_ctx(third_reads_both, voidptr(o))
+	o.log = []
+	o.a.set(2)
+	assert o.log == ['first 2', 'second 2', 'third 2 20']
+}
+
+fn clamps_b(ctx voidptr) {
+	mut o := unsafe { &Order(ctx) }
+	if o.b.get() > o.a.get() {
+		o.b.set(o.a.get())
+	}
+}
+
+// an effect that keeps state consistent runs before the ones that patch the
+// page, also when it was created after the view
+fn test_state_effects_run_before_view_effects() {
+	mut o := &Order{
+		a: signal(5)
+		b: signal(5)
+	}
+	view_effect_ctx(third_reads_both, voidptr(o))
+	effect_handle_ctx(clamps_b, voidptr(o))
+	o.log = []
+	o.a.set(3)
+	assert o.log == ['third 3 3'] // never `3 5`
+}
+
+fn pings(ctx voidptr) {
+	mut o := unsafe { &Order(ctx) }
+	o.b.set(o.a.get() + 1)
+}
+
+fn pongs(ctx voidptr) {
+	mut o := unsafe { &Order(ctx) }
+	o.a.set(o.b.get() + 1)
+}
+
+// two effects that keep triggering each other are stopped, and later writes work
+fn test_effects_that_trigger_each_other_are_stopped() {
+	mut o := &Order{
+		a: signal(0)
+		b: signal(0)
+	}
+	effect_handle_ctx(pings, voidptr(o))
+	mut e := effect_handle_ctx(pongs, voidptr(o))
+	assert o.a.peek() > 100 && o.a.peek() < 1000
+	e.dispose()
+	o.a.set(1)
+	assert o.b.peek() == 2
 }

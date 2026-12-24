@@ -237,7 +237,7 @@ fn (n &Node) index_of(child &Node) int {
 // bind_text makes a slot element's textContent follow `get`.
 pub fn bind_text(mut ins Instance, i int, get fn () string) {
 	mut n := node_of(ins.own.slots[i])
-	ins.own.effects << vcsr.effect_handle(fn [mut n, get] () {
+	ins.own.effects << vcsr.view_effect(fn [mut n, get] () {
 		n.set_text(get())
 	})
 }
@@ -245,7 +245,7 @@ pub fn bind_text(mut ins Instance, i int, get fn () string) {
 // bind_attr makes attribute `name` on a slot element follow `get`.
 pub fn bind_attr(mut ins Instance, i int, name string, get fn () string) {
 	mut n := node_of(ins.own.slots[i])
-	ins.own.effects << vcsr.effect_handle(fn [mut n, name, get] () {
+	ins.own.effects << vcsr.view_effect(fn [mut n, name, get] () {
 		n.attrs[name] = get()
 	})
 }
@@ -263,7 +263,7 @@ pub fn bind_event(mut ins Instance, i int, handler fn ()) {
 // writes the new value back through `set`.
 pub fn bind_value(mut ins Instance, i int, get fn () string, set fn (v string)) {
 	mut n := node_of(ins.own.slots[i])
-	ins.own.effects << vcsr.effect_handle(fn [mut n, get] () {
+	ins.own.effects << vcsr.view_effect(fn [mut n, get] () {
 		n.value = get()
 	})
 	n.on_input = set

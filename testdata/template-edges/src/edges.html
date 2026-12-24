@@ -79,4 +79,11 @@
   <p class="match"><i @if="match n { 0 { true } else { open } }">m</i><u @else-if="if open { false } else { true }">i</u></p>
   <div class="short" @input="counted"><input @if="q.len < 3" @bind="q"><b>{{ count }}</b></div>
   <div class="swap" @focusout="items.set([]string{})"><button @if="edit" @click="edit.set(false)">done</button><b @else-if="items.len > 0">{{ items[0] }}</b></div>
+
+  <!-- a write made while another one runs its effects: emptying `tags` removes
+       the focused button, whose focusout writes `count`, which the row below
+       reads beside tags[0]; an <option> inside a <div> row; HTML in MathML -->
+  <div class="nested"><div @focusout="counted"><button @if="tags.len > 0" @click="tags.set([]string{})">clear</button></div><p @if="tags.len > 0">{{ tags[0] }} {{ count }}</p></div>
+  <select class="deep" @bind="deep"><option value="en">EN</option><optgroup @if="edit" label="more"><option value="pt">PT</option></optgroup></select>
+  <math class="ann"><semantics><mi>x</mi><annotation-xml encoding="text/html"><p @if="edit">html</p></annotation-xml></semantics></math>
 </main>

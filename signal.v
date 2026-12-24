@@ -54,23 +54,29 @@ struct ClosureBox {
 @[heap]
 pub struct Effect {
 mut:
-	order    u64 // creation order: a write runs its effects oldest first (see Signal.set)
+	order    u64 // when it runs among the effects one write triggers (see new_effect)
 	action   fn (ctx voidptr) = unsafe { nil }
 	ctx      voidptr
 	box      &ClosureBox = unsafe { nil } // set only by the closure-API conveniences
 	cleanups []Cleanup // detach records for the signals subscribed on the last run
 	disposed bool
-	running  bool // its action is on the call stack
-	again    bool // triggered while running: run once more when that run ends
+	reruns   int // runs in the current flush
 }
 
-// how many times in a row an effect may be triggered by its own run before it
-// is stopped (an effect that sets a signal it reads would never settle)
+// how many times one flush may run the same effect before it is stopped (an
+// effect that sets a signal it reads would never settle)
 const max_reruns = 100
+
+// view_order is added to the order of the effects that patch the page, so they
+// run after the ones that only compute state.
+const view_order = u64(1) << 63
 
 __global (
 	vcsr_effect_count u64 // effects created so far
 	vcsr_effect_stack []&Effect
+	vcsr_queue        []&Effect // triggered effects, by order; those before vcsr_queue_head have run
+	vcsr_queue_head   int
+	vcsr_flushing     bool // effects are running: a write only queues what it triggers
 	vcsr_untracked    int // >0 inside untrack_begin()/untrack_end(): reads do not subscribe
 )
 
@@ -172,15 +178,20 @@ fn unsubscribe_signal[T](sig voidptr, e &Effect) {
 	s.unsubscribe(e)
 }
 
-// set writes the value and re-runs every subscribed effect, oldest first. An
-// effect that creates others (an @if building its row) is older than they are,
-// so it runs before them and disposes the ones that must not see the new value:
-// under `@if="items.len > 0"`, `{{ items[0] }}` never runs on an empty list.
+// set writes the value and re-runs every subscribed effect before it returns.
+//
+// Effects run by order, whatever order the writes came in: the ones that only
+// compute state, then the ones that patch the page, each group oldest first. A
+// write made while effects run (by an effect, or by a handler that a node leaving
+// the page fires) queues its effects with the rest. So an @if, which is older than
+// the row it builds, always acts before that row's bindings do: under
+// `@if="items.len > 0"`, `{{ items[0] }}` never runs on an empty list.
 pub fn (mut s Signal[T]) set(v T) {
 	s.val = v
-	for mut e in s.subs.clone() {
-		run_tracked(mut e)
+	for e in s.subs {
+		queue_effect(e)
 	}
+	flush()
 }
 
 // update sets the value from a function of the current one.
@@ -188,11 +199,11 @@ pub fn (mut s Signal[T]) update(f fn (T) T) {
 	s.set(f(s.val))
 }
 
-// new_effect makes an effect that has not run yet.
-fn new_effect(action fn (ctx voidptr), ctx voidptr, box &ClosureBox) &Effect {
+// new_effect makes an effect that has not run yet. `base` is 0, or view_order.
+fn new_effect(base u64, action fn (ctx voidptr), ctx voidptr, box &ClosureBox) &Effect {
 	vcsr_effect_count++
 	return &Effect{
-		order:  vcsr_effect_count
+		order:  base + vcsr_effect_count
 		action: action
 		ctx:    ctx
 		box:    box
@@ -206,15 +217,23 @@ fn new_effect(action fn (ctx voidptr), ctx voidptr, box &ClosureBox) &Effect {
 // its context — closure-free, so it runs on wasm. Use effect_handle_ctx to get a
 // disposable handle.
 pub fn effect_ctx(action fn (ctx voidptr), ctx voidptr) {
-	mut e := new_effect(action, ctx, unsafe { nil })
-	run_tracked(mut e)
+	mut e := new_effect(0, action, ctx, unsafe { nil })
+	start(mut e)
 }
 
 // effect_handle_ctx is effect_ctx that returns the &Effect, so an owner (a
 // component instance) can dispose it on unmount — see (mut Effect) dispose.
 pub fn effect_handle_ctx(action fn (ctx voidptr), ctx voidptr) &Effect {
-	mut e := new_effect(action, ctx, unsafe { nil })
-	run_tracked(mut e)
+	mut e := new_effect(0, action, ctx, unsafe { nil })
+	start(mut e)
+	return e
+}
+
+// view_effect_ctx is effect_handle_ctx for an effect that patches the page (what
+// the runtime binds a slot with): it runs after the effects that compute state.
+pub fn view_effect_ctx(action fn (ctx voidptr), ctx voidptr) &Effect {
+	mut e := new_effect(view_order, action, ctx, unsafe { nil })
+	start(mut e)
 	return e
 }
 
@@ -228,8 +247,8 @@ pub fn effect(f fn ()) {
 	mut box := &ClosureBox{
 		f: f
 	}
-	mut e := new_effect(run_closure_box, voidptr(box), box)
-	run_tracked(mut e)
+	mut e := new_effect(0, run_closure_box, voidptr(box), box)
+	start(mut e)
 }
 
 // effect_handle is effect() that returns the &Effect for disposal. Same native-only
@@ -238,8 +257,18 @@ pub fn effect_handle(f fn ()) &Effect {
 	mut box := &ClosureBox{
 		f: f
 	}
-	mut e := new_effect(run_closure_box, voidptr(box), box)
-	run_tracked(mut e)
+	mut e := new_effect(0, run_closure_box, voidptr(box), box)
+	start(mut e)
+	return e
+}
+
+// view_effect is effect_handle for an effect that patches the page.
+pub fn view_effect(f fn ()) &Effect {
+	mut box := &ClosureBox{
+		f: f
+	}
+	mut e := new_effect(view_order, run_closure_box, voidptr(box), box)
+	start(mut e)
 	return e
 }
 
@@ -249,46 +278,78 @@ fn run_closure_box(ctx voidptr) {
 	b.f()
 }
 
+// start gives a new effect its first run, right away. What that run writes is
+// queued like any write made while effects run.
+fn start(mut e Effect) {
+	outermost := !vcsr_flushing
+	vcsr_flushing = true
+	run_tracked(mut e)
+	if outermost {
+		vcsr_flushing = false
+		flush()
+	}
+}
+
+// queue_effect puts `e` among the effects to run, unless it is waiting there.
+fn queue_effect(e &Effect) {
+	mut lo := vcsr_queue_head
+	mut hi := vcsr_queue.len
+	for lo < hi {
+		mid := (lo + hi) / 2
+		if vcsr_queue[mid].order < e.order {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	if lo == vcsr_queue.len || vcsr_queue[lo].order != e.order {
+		vcsr_queue.insert(lo, e)
+	}
+}
+
+// flush runs the queued effects, and the ones they queue, until none is left.
+// Inside another flush it does nothing: that one gets to them.
+fn flush() {
+	if vcsr_flushing {
+		return
+	}
+	vcsr_flushing = true
+	for vcsr_queue_head < vcsr_queue.len {
+		mut e := vcsr_queue[vcsr_queue_head]
+		vcsr_queue_head++
+		if e.reruns == max_reruns {
+			eprintln('vcsr: an effect ran ${max_reruns} times for one write and stops here (does it set a signal it reads?)')
+			continue
+		}
+		e.reruns++
+		run_tracked(mut e)
+	}
+	for mut e in vcsr_queue {
+		e.reruns = 0
+	}
+	vcsr_queue.clear()
+	vcsr_queue_head = 0
+	vcsr_flushing = false
+}
+
 // run_tracked detaches `e` from its previous dependencies, then runs it as the
 // active effect so its reads re-subscribe it — dynamic dependency tracking.
-//
-// An effect that is triggered while it is running (its own run, or something
-// that run calls, set a signal it reads) does not run inside itself: a
-// half-done run would be overtaken by a whole one, which a block of rows that
-// is in the middle of changing the page cannot stand. It runs once more when
-// the current run ends.
 fn run_tracked(mut e Effect) {
 	if e.disposed {
 		return
 	}
-	if e.running {
-		e.again = true
-		return
+	for c in e.cleanups {
+		c.detach(c.sig, e)
 	}
-	e.running = true
-	for runs := 0; true; runs++ {
-		if runs > max_reruns {
-			eprintln('vcsr: an effect was triggered by its own run ${max_reruns} times in a row and stops here (does it set a signal it reads?)')
-			break
-		}
-		e.again = false
-		for c in e.cleanups {
-			c.detach(c.sig, e)
-		}
-		e.cleanups = []
-		// An effect always tracks its own reads, even when it is created or
-		// re-run from inside another effect's untracked region.
-		saved_untracked := vcsr_untracked
-		vcsr_untracked = 0
-		push_effect(e)
-		e.action(e.ctx)
-		vcsr_effect_stack.pop()
-		vcsr_untracked = saved_untracked
-		if !e.again || e.disposed {
-			break
-		}
-	}
-	e.running = false
+	e.cleanups = []
+	// An effect always tracks its own reads, even when it is created or
+	// re-run from inside another effect's untracked region.
+	saved_untracked := vcsr_untracked
+	vcsr_untracked = 0
+	push_effect(e)
+	e.action(e.ctx)
+	vcsr_effect_stack.pop()
+	vcsr_untracked = saved_untracked
 }
 
 // push_effect makes `e` the running effect. It takes `&Effect` rather than

@@ -164,10 +164,14 @@ fn live_listener(id int, gen int) ?Listener {
 }
 
 // run_listener is what a DOM event does: run handler (id, gen), if it is live.
+// The event can fire inside an effect (a row that leaves the page blurs its
+// focused node): what the handler reads is no dependency of that effect.
 fn run_listener(id int, gen int) {
 	if l := live_listener(id, gen) {
 		if l.run != unsafe { nil } {
+			vcsr.untrack_begin()
 			l.run(l.ctx)
+			vcsr.untrack_end()
 		}
 	}
 }
@@ -220,7 +224,7 @@ pub fn bind_text_ctx(mut ins Instance, i int, ctx voidptr, get fn (ctx voidptr) 
 		ctx:  ctx
 		get:  get
 	}
-	ins.own.effects << vcsr.effect_handle_ctx(patch_text, voidptr(b))
+	ins.own.effects << vcsr.view_effect_ctx(patch_text, voidptr(b))
 }
 
 @[heap]
@@ -253,7 +257,7 @@ pub fn bind_attr_ctx(mut ins Instance, i int, name string, ctx voidptr, get fn (
 		ctx:  ctx
 		get:  get
 	}
-	ins.own.effects << vcsr.effect_handle_ctx(patch_attr, voidptr(b))
+	ins.own.effects << vcsr.view_effect_ctx(patch_attr, voidptr(b))
 }
 
 // bind_event_ctx runs `handler(ctx)` when the slot's event (its `name`) fires on
@@ -290,7 +294,7 @@ pub fn bind_value_ctx(mut ins Instance, i int, ctx voidptr, get fn (ctx voidptr)
 		ctx:  ctx
 		get:  get
 	}
-	ins.own.effects << vcsr.effect_handle_ctx(patch_value, voidptr(b))
+	ins.own.effects << vcsr.view_effect_ctx(patch_value, voidptr(b))
 	id, gen := new_listener(Listener{
 		set: set
 		ctx: ctx
@@ -328,7 +332,7 @@ pub fn bind_toggle_ctx(mut ins Instance, i int, ctx voidptr, get fn (ctx voidptr
 		ctx:  ctx
 		get:  get
 	}
-	ins.own.effects << vcsr.effect_handle_ctx(patch_toggle, voidptr(b))
+	ins.own.effects << vcsr.view_effect_ctx(patch_toggle, voidptr(b))
 }
 
 @[heap]
@@ -363,7 +367,7 @@ pub fn bind_classes_ctx(mut ins Instance, i int, ctx voidptr, get fn (ctx voidpt
 		ctx:   ctx
 		get:   get
 	}
-	ins.own.effects << vcsr.effect_handle_ctx(patch_classes, voidptr(b))
+	ins.own.effects << vcsr.view_effect_ctx(patch_classes, voidptr(b))
 }
 
 // --- blocks: rows that come and go -----------------------------------------------
@@ -439,7 +443,7 @@ pub fn bind_if_ctx(mut ins Instance, i int, ctx voidptr, pick fn (ctx voidptr) i
 		drop: drop_if
 		p:    voidptr(b)
 	}
-	ins.own.effects << vcsr.effect_handle_ctx(patch_if, voidptr(b))
+	ins.own.effects << vcsr.view_effect_ctx(patch_if, voidptr(b))
 }
 
 @[heap]
@@ -463,5 +467,5 @@ pub fn bind_list_ctx(mut ins Instance, i int, ctx voidptr, count fn (ctx voidptr
 		ctx:   ctx
 		count: count
 	}
-	ins.own.effects << vcsr.effect_handle_ctx(patch_list, voidptr(b))
+	ins.own.effects << vcsr.view_effect_ctx(patch_list, voidptr(b))
 }

@@ -63,13 +63,16 @@ pub fn is_void(tag string) bool {
 }
 
 // html_holders are the SVG and MathML elements whose children the browser reads
-// as HTML again.
+// as HTML again (so does <annotation-xml>, depending on its encoding).
 const html_holders = ['foreignobject', 'desc', 'title', 'mi', 'mo', 'mn', 'ms', 'mtext']
 
-// holds_html reports whether the children of `tag`, an SVG or MathML element, are
-// HTML.
-pub fn holds_html(tag string) bool {
-	return lower(tag) in html_holders
+// holds_html reports whether the children of `node`, an SVG or MathML element,
+// are HTML.
+pub fn holds_html(node ast.Node) bool {
+	tag := lower(node.tag)
+	return tag in html_holders || (tag == 'annotation-xml'
+		&& node.attrs.any(lower(it.name) == 'encoding'
+			&& lower(it.value) in ['text/html', 'application/xhtml+xml']))
 }
 
 struct Parser {
@@ -309,7 +312,7 @@ fn (mut p Parser) parse_element() !ast.Node {
 	saved := p.foreign
 	if l in ['svg', 'math'] {
 		p.foreign++
-	} else if foreign && holds_html(l) {
+	} else if foreign && holds_html(node) {
 		p.foreign = 0 // its children are HTML again
 	}
 	if keep {

@@ -25,11 +25,10 @@ function nthComment(el, k) {
 }
 
 // The value a two-way binding gave each <select>. A select can only hold the
-// value of an option it has, so when a row adds or takes an <option> it is given
+// value of an option it has, so when a row inside it comes or goes it is given
 // its value again (and shows nothing while no option has it).
 const chosen = new WeakMap();
-function reselect(node, parent) {
-  if (node.localName !== 'option' && node.localName !== 'optgroup') return;
+function reselect(parent) {
   const s = parent.closest('select');
   if (s && chosen.has(s)) s.value = chosen.get(s);
 }
@@ -128,12 +127,12 @@ export async function boot(wasmUrl = './core.wasm') {
       const n = H[h], at = H[a], par = at.parentNode;
       if (par.moveBefore && n.isConnected && par.isConnected) par.moveBefore(n, at);
       else par.insertBefore(n, at);
-      reselect(n, par);
+      reselect(par);
     },
     host_remove(h) {   // a no-op for a node that has no parent
       const n = H[h], par = n.parentNode;
       n.remove();
-      if (par) reselect(n, par);
+      if (par) reselect(par);
     },
     // give handles back: the nodes are the browser's to collect from here on
     host_free(h) { unref(h); },

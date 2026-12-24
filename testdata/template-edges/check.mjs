@@ -19,6 +19,8 @@ export default async (page, { ok }) => {
     'the same markup is an SVG row in <svg> and an HTML row outside it; <desc> holds HTML');
   const lang = () => page.$eval('#app .lang', (e) => e.value);
   ok(await lang() === 'pt', 'a bound <select> shows the value of an option that is a row');
+  ok(await page.$eval('#app .deep', (e) => e.value) === 'pt', 'also when the option is deeper inside a row');
+  ok(await ns('.ann p') === 'xhtml', 'a row in <annotation-xml encoding="text/html"> is HTML');
   ok(await page.$eval('#app .rows', (t) => t.rows.length) === 1, 'a <tr> row is a row of its table');
 
   await page.click('#app .toggle');
@@ -74,4 +76,7 @@ export default async (page, { ok }) => {
   await page.click('#app .swap button');
   ok(await page.evaluate(() => document.querySelector('#app .swap').innerHTML) === '<!---->',
     'a branch that stopped holding while the focused row left is not built');
+  await page.click('#app .nested button');
+  ok(await page.evaluate(() => document.querySelector('#app .nested').innerHTML) === '<div><!----></div><!---->',
+    'a write made while another runs its effects waits for the conditions to act');
 };

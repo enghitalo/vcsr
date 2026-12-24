@@ -85,3 +85,14 @@ fn test_a_branch_that_stopped_holding_is_not_built() {
 	assert e.items.get().len == 0
 	assert dom.html().contains('<div class="swap"><!----></div>')
 }
+
+// emptying the list removes the focused button, whose focusout handler writes
+// another signal the guarded row reads: the row is gone before that is patched
+fn test_a_write_made_during_another_one_waits_for_the_conditions() {
+	mut e := Edges{}
+	dom := e.view()
+	dom.focus('.nested button')
+	dom.dispatch('.nested button', 'click')
+	assert e.count.get() == 1
+	assert dom.html().contains('<div class="nested"><div><!----></div><!----></div>')
+}

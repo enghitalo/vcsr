@@ -21,6 +21,8 @@ mut:
 	word  &Signal[string]   = signal('')
 	log   &Signal[string]   = signal('')
 	lang  &Signal[string]   = signal('pt')
+	deep  &Signal[string]   = signal('pt')
+	tags  &Signal[[]string] = signal(['t'])
 	q     &Signal[string]   = signal('')
 	count &Signal[int]      = signal(0)
 	edit  &Signal[bool]     = signal(true)
