@@ -69,4 +69,12 @@ export default async (page, { ok }) => {
   await page.click('#app .read');
   ok(await handles() === before && await has('.empty') === 1,
     `25 rounds of opening, typing, receiving and closing leak no handle (${before})`);
+
+  // the state the README shows: @else, an open draft with its own @else, a true @if
+  await page.click('#app .receive');
+  await page.click('#app .receive');
+  await page.click('#app .toggle');
+  await page.fill('#app .subject', 'Lunch?');
+  ok(await page.evaluate(() => [...document.querySelectorAll('#app .many, #app .preview, #app .sent')].length) === 3,
+    'three blocks on the page at once');
 };

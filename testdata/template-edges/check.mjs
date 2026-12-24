@@ -47,4 +47,10 @@ export default async (page, { ok }) => {
   await page.click('#app .go');
   ok(await text('.msg') === '/about/Margaret', "a keyword-named method; ${first.get()} isn't read twice");
   ok(await page.$eval('#app .bom', (e) => e.textContent.codePointAt(0)) === 0xFEFF, 'a text slot keeps a leading U+FEFF');
+
+  // roadmap 4: `first` was written above, so the @if read both its signals again
+  await page.click('#app .clear');
+  ok(await page.evaluate(() => document.querySelector('#app .guard').innerHTML) === '<!---->'
+    && await page.evaluate(() => document.querySelector('#app .for').innerHTML) === '<!--@for 0-->',
+    'a condition runs before the row it guards: items[0] never runs on an empty list');
 };

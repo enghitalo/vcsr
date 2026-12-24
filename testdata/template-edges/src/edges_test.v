@@ -35,3 +35,23 @@ fn test_if_rows_and_for_anchors_follow_their_signals() {
 	assert dom.html().contains('<tbody><tr><td>301</td></tr><!----></tbody>')
 	assert dom.html().contains('<circle cx="5" cy="5" r="3"></circle><!----></svg>')
 }
+
+fn test_a_condition_guards_its_row() {
+	mut e := Edges{}
+	dom := e.view()
+	e.first.set('Grace')
+	dom.dispatch('.clear', 'click')
+	assert dom.html().contains('<p class="guard"><!----></p>')
+	e.add()
+	assert dom.text('.guard b') == 'c'
+}
+
+fn test_a_component_branch_leaves_only_the_anchor() {
+	mut e := Edges{}
+	dom := e.view()
+	assert dom.html().contains('<p class="mixed"><!----></p>')
+	e.toggle()
+	assert dom.html().contains('<p class="mixed"><b>closed</b><!----></p>')
+	e.toggle()
+	assert dom.html().contains('<p class="mixed"><!----></p>')
+}

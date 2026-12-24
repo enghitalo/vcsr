@@ -62,4 +62,11 @@
     <u @else>no {{ first }}</u> z</p>
   <table class="rows"><tbody><tr @if="open"><td>{{ n }}</td></tr></tbody></table>
   <svg class="pic" viewBox="0 0 10 10"><circle @if="open" cx="5" cy="5" :r="n / 100"></circle><linearGradient @else gradientUnits="userSpaceOnUse"></linearGradient></svg>
+
+  <!-- a condition guards its row: `items[0]` never runs on an empty list, also
+       after a write to `first` made the @if read both signals again; a child
+       component as a branch leaves only the anchor until roadmap 7 -->
+  <p class="guard"><b @if="first != '' && items.len > 0">{{ items[0] }}</b></p>
+  <button class="clear" @click="items.set([]string{})">clear</button>
+  <p class="mixed"><Link @if="open" to="/">Home</Link><b @else>closed</b></p>
 </main>
