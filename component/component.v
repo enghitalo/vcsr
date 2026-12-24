@@ -337,11 +337,13 @@ fn (c &Component) emit_binds(mut b strings.Builder, id string, ct slots.Compiled
 
 // emit_fn writes a top-level helper `fn <sig> {…}` that takes the component as
 // `ctxp voidptr`. It casts it back only when `body` names the receiver: the
-// closure-free equivalent of capturing it, with no unused variable left over.
+// closure-free equivalent of capturing it. A helper that does not need the
+// component names the parameter `_`, so V has nothing unused to report.
 fn (c &Component) emit_fn(mut b strings.Builder, sig string, body string) {
 	recv := c.recv()
-	b.write_string('fn ${sig} {\n')
-	if bind.tokens(body).any(it.kind == .ident && it.text == recv) {
+	uses_recv := bind.tokens(body).any(it.kind == .ident && it.text == recv)
+	b.write_string('fn ${if uses_recv { sig } else { sig.replace('ctxp voidptr', '_ voidptr') }} {\n')
+	if uses_recv {
 		b.write_string('\tmut ${recv} := unsafe { &${c.name}(ctxp) }\n')
 	}
 	b.write_string('\t${body}\n}\n\n')
@@ -411,7 +413,8 @@ fn (c &Component) emit_if(mut b strings.Builder, id string, i int, s slots.SlotD
 			continue
 		}
 		c.emit_template(mut b, br.id, br.row)
-		b.write_string('fn ${lower}_${br.id}view(ctxp voidptr) runtime.View {\n')
+		ctxp := if br.row.slots.len > 0 { 'ctxp' } else { '_' } // no slot: nothing reads it
+		b.write_string('fn ${lower}_${br.id}view(${ctxp} voidptr) runtime.View {\n')
 		b.write_string('\tmut ins := __${lower}_${br.id}tpl.instance()\n')
 		c.emit_binds(mut b, br.id, br.row, 'ctxp')
 		b.write_string('\treturn ins.view()\n}\n\n')
@@ -439,7 +442,9 @@ fn (c &Component) emit_if(mut b strings.Builder, id string, i int, s slots.SlotD
 			calls << '${lower}_${br.id}view(ctxp)'
 		}
 	}
-	b.write_string('fn ${lower}_${id}slot${i}_build(ctxp voidptr, branch int) runtime.View {\n')
+	ctxp := if calls.len > 0 { 'ctxp' } else { '_' }
+	branch := if calls.len > 1 { 'branch' } else { '_' }
+	b.write_string('fn ${lower}_${id}slot${i}_build(${ctxp} voidptr, ${branch} int) runtime.View {\n')
 	if calls.len == 0 {
 		b.write_string('\treturn runtime.View{}\n')
 	} else if calls.len == 1 {
@@ -541,7 +546,20 @@ fn prev_is_mut_or_ref(toks []bind.Token, i int) bool {
 	for k >= 0 && toks[k].kind == .space {
 		k--
 	}
-	return k >= 0 && (toks[k].text == 'mut' || toks[k].text == '&')
+	if k < 0 || toks[k].text != '&' {
+		return k >= 0 && toks[k].text == 'mut'
+	}
+	// `&` takes a reference only where an operand starts; after one it is the
+	// binary `&`, and right after another `&` it ends `&&`
+	k--
+	if k >= 0 && toks[k].text == '&' {
+		return false
+	}
+	for k >= 0 && toks[k].kind == .space {
+		k--
+	}
+	return k < 0 || (toks[k].kind == .punct && toks[k].text !in [')', ']', '}'])
+		|| (toks[k].kind == .keyword && toks[k].text in ['if', 'else', 'in', 'or', 'return', 'match'])
 }
 
 // list_count renders the item count of a @for source as V. A range (`0..n`) has

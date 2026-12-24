@@ -326,6 +326,19 @@ fn test_a_signal_passed_as_mut_or_ref_stays_the_signal() {
 	assert src.contains('g.label(mut g.n)') && src.contains('g.label(&g.name)')
 }
 
+// `&` before a signal is a reference only where an operand starts: in `a && b`
+// and `a & b` the signal is read
+fn test_a_signal_after_an_and_operator_is_read() {
+	src := greet_src('<div><b @if="n > 0 && name != \'\'">a</b><i :title="n&&n">b</i><u :title="7 & n">c</u><u :title="label(n) &n">d</u></div>')
+	assert src.contains("if g.n.get() > 0 && g.name.get() != '' {")
+	assert src.contains('to_str(g.n.get()&&g.n.get())')
+	assert src.contains('to_str(7 & g.n.get())')
+	assert src.contains('to_str(g.label(g.n.get()) &g.n.get())')
+	refs := greet_src('<div><i @click="label(1, &name)">b</i><i @click="label(true && &name == &n)">c</i></div>')
+	assert refs.contains('g.label(1, &g.name)')
+	assert refs.contains('g.label(true && &g.name == &g.n)')
+}
+
 fn test_class_binding_in_any_case_keeps_the_static_class() {
 	c := analyze(
 		v:    counter_v
