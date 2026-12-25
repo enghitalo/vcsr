@@ -438,3 +438,42 @@ fn test_an_effect_that_settles_after_many_runs_finishes() {
 	o.a.set(150)
 	assert o.a.peek() == 0
 }
+
+fn cart_drain(ctx voidptr) {
+	mut c := unsafe { &Cart(ctx) }
+	if c.n.get() > 0 {
+		c.n.set(c.n.get() - 1)
+	}
+}
+
+fn cart_restart(ctx voidptr) {
+	mut c := unsafe { &Cart(ctx) }
+	if c.items.get().len == 0 && c.n.get() == 0 {
+		c.n.set(400)
+	}
+}
+
+fn cart_view(ctx voidptr) {
+	mut c := unsafe { &Cart(ctx) }
+	c.label = '${c.items.get().len} items'
+}
+
+// cart_drain settles, and cart_restart starts it over every time: the flush is cut
+// long before 1000 turns of the outer loop. The page still gets its update
+fn test_the_page_is_patched_after_a_flush_is_cut() {
+	mut c := &Cart{
+		items: signal(['a'])
+		n:     signal(0)
+		total: signal(0)
+	}
+	effect_ctx(cart_drain, voidptr(c))
+	effect_ctx(cart_restart, voidptr(c))
+	view_effect_ctx(cart_view, voidptr(c))
+	assert c.label == '1 items'
+	c.items.set([]string{})
+	assert c.label == '0 items'
+	c.items.set(['b', 'c'])
+	assert c.label == '2 items'
+	c.n.set(5) // the loop is over, and its effects work again
+	assert c.n.peek() == 0
+}

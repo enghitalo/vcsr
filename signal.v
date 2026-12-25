@@ -346,8 +346,14 @@ fn flush() {
 		}
 		turns_back++
 		if turns_back == max_turns_back {
-			eprintln('vcsr: the effects of one write never settle and stop here (does a binding set a signal its @if reads?)')
-			break
+			eprintln('vcsr: the effects of one write never settle: each runs at most once more (does a binding set a signal its @if reads?)')
+		}
+		if turns_back >= max_turns_back {
+			// no more turning back; what is ahead still runs, or the page would
+			// not show the state the loop left
+			for vcsr_queue_head < vcsr_queue.len && vcsr_queue[vcsr_queue_head].order <= e.order {
+				vcsr_queue_head++
+			}
 		}
 	}
 	for mut e in vcsr_queue {
