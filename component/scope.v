@@ -12,7 +12,7 @@ import vcsr.bind
 // Loop is a @for around a template.
 struct Loop {
 	item  string // what the template calls the item…
-	index string // …and its index ('' if it does not ask)
+	index string // …and its index ('' for one it does not ask for)
 	typ   string // the type of the items, or the type parameter that stands for it
 	free  bool   // it is a type parameter: V finds the type out from the source
 	row   string // what a helper calls the loop's row
@@ -57,7 +57,7 @@ fn (c &Component) scope_of(loops []Loop) Scope {
 fn (c &Component) inside(sc Scope, item string, index string, typ string) !Scope {
 	used := sc.loops.filter(it.free).len
 	if typ == '' && used == free_types.len {
-		return error('too many @for inside one another in component ${c.name}')
+		return error('too many @for inside one another')
 	}
 	mut loops := sc.loops.clone()
 	loops << Loop{

@@ -4,8 +4,8 @@
   <input class="run" @bind="cmd" @input="run">
 
   <!-- what a source can be: a signal, a field, a fixed array, an alias, a method, a
-       range, any expression that gives an array -->
-  <p class="sources"><b @for="t in tags">{{ t }}</b><b @for="d in days[1..]">{{ d }}</b><b @for="d in days">{{ d }}</b><b @for="x in names">{{ x }}</b><b @for="t in shown(false)">{{ t.id }}</b><b @for="i in n - 1 .. n * 2">{{ i }}</b><b @for="t in tasks.sorted(a.name < b.name)">{{ t.name }}</b><b @for="w in 'p q'.split(' ')">{{ w }}</b><b @for="i in n..0">never</b></p>
+       range, any expression that gives an array, one written in place too -->
+  <p class="sources"><b @for="t in tags">{{ t }}</b><b @for="d in days[1..]">{{ d }}</b><b @for="d in days">{{ d }}</b><b @for="x in names">{{ x }}</b><b @for="t in shown(false)">{{ t.id }}</b><b @for="i in n - 1 .. n * 2">{{ i }}</b><b @for="t in tasks.sorted(a.name < b.name)">{{ t.name }}</b><b @for="w in 'p q'.split(' ')">{{ w }}</b><b @for="i in n..0">never</b><b @for="s in [pick, log]">{{ s }}</b><b @for="i in [n, 7]">{{ i }}</b><b @for="o in [open, false]">{{ o }}</b></p>
 
   <!-- items of types only V knows: an enum, a sum type, arrays, structs of another
        module with lists inside, down to three loops -->
@@ -23,6 +23,8 @@
     <li @for="n in tasks" :key="n.id">{{ n.name }}</li>
     <li @for="_ in 0..n">-</li>
     <li @for="(error, _) in tags">{{ error }}</li>
+    <li @for="(_, t) in tasks" :key="t.id">{{ t.name }}<b @for="id in [n, t.id]">{{ id }}</b></li>
+    <li @for="(_, _) in tags" :key="n">-<b @for="s in [title, pick]">{{ s }}</b></li>
   </ul>
 
   <!-- rows that need their place: in a table, a <select>, <svg>; beside text; a list

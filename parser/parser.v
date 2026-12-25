@@ -121,6 +121,7 @@ fn parse(src string, html bool) !ast.Tree {
 		return error('content after the root element at ${p.at(p.pos)} (a template has exactly one root element)')
 	}
 	return ast.Tree{
+		src:  p.src
 		root: root
 	}
 }
@@ -142,6 +143,7 @@ fn (mut p Parser) parse_element() !ast.Node {
 	tag := if p.html && !foreign { l } else { name }
 	mut node := ast.Node{
 		kind:    if is_comp { ast.NodeKind.component } else { ast.NodeKind.element }
+		pos:     open
 		tag:     tag
 		foreign: foreign
 	}
@@ -349,8 +351,8 @@ fn (mut p Parser) drop_leading_newline() {
 }
 
 // split_for reads an @for value: `item in source`, or `(i, item) in source` with
-// the item's index first, as in V's own `for`. The names are plain identifiers, and
-// the source expression is kept as written.
+// the item's index first, as in V's own `for`. The names are plain identifiers, `_` for
+// one that is not wanted, and the source expression is kept as written.
 fn split_for(v string) ?ast.Each {
 	t := v.trim_space()
 	mut i := 0
@@ -375,6 +377,7 @@ fn split_for(v string) ?ast.Each {
 		|| !is_ws(t[i + 2]) {
 		return none
 	}
+	names = names.map(if it == '_' { '' } else { it })
 	return ast.Each{
 		index_name:  if names.len == 2 { names[0] } else { '' }
 		item_name:   names.last()
@@ -493,6 +496,7 @@ fn (mut p Parser) read_text(mut parent ast.Node, to int) ! {
 			}
 			parent.children << ast.Node{
 				kind: .interpolation
+				pos:  p.pos
 				expr: expr
 			}
 			p.pos = close + 2
@@ -632,19 +636,11 @@ fn (p &Parser) starts_markup() bool {
 	return n.is_letter() || n == `/` || n == `!`
 }
 
-// at renders a byte offset as `line L, col C` (1-based) for error messages.
+// at is where `pos` is, for error messages.
 fn (p &Parser) at(pos int) string {
-	mut line := 1
-	mut col := 1
-	for i := 0; i < pos && i < p.src.len; i++ {
-		if p.src[i] == `\n` {
-			line++
-			col = 1
-		} else {
-			col++
-		}
-	}
-	return 'line ${line}, col ${col}'
+	return ast.Tree{
+		src: p.src
+	}.at(pos)
 }
 
 fn (mut p Parser) skip_ws() {

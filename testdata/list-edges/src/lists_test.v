@@ -33,11 +33,13 @@ fn test_every_step_renders_as_in_the_browser() {
 fn test_every_source_follows_its_signals() {
 	mut l := Lists{}
 	dom := l.view()
-	assert dom.text('.sources') == 'tu' + 'tuewed' + 'montuewed' + 'xy' + '13' + '123' + 'onethreetwo' + 'pq'
+	assert dom.text('.sources') == 'tu' + 'tuewed' + 'montuewed' + 'xy' + '13' + '123' + 'onethreetwo' + 'pq' + 'u' + '27' + 'truefalse'
 	l.tags.set(['z'])
 	l.n.set(3)
 	l.order([3, 2])
-	assert dom.text('.sources') == 'z' + 'tuewed' + 'montuewed' + 'xy' + '3' + '2345' + 'threetwo' + 'pq'
+	l.say('said')
+	l.open.set(false)
+	assert dom.text('.sources') == 'z' + 'tuewed' + 'montuewed' + 'xy' + '3' + '2345' + 'threetwo' + 'pq' + 'usaid' + '37' + 'falsefalse'
 }
 
 fn test_a_click_in_a_nested_row_sees_every_loop() {

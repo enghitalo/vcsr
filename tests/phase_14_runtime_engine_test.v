@@ -11,6 +11,13 @@ module main
 import vcsr { signal }
 import vcsr.runtime { SlotDesc, Template, View, bind_attr, bind_event, bind_event_ctx, bind_if_ctx, bind_text, bind_text_ctx, bind_value, bind_value_ctx, to_str }
 
+// A text slot shows a string itself: the wasm never frees memory, so a copy would stay.
+fn test_to_str_takes_a_string_as_it_is() {
+	text := 'ab'.repeat(2)
+	assert to_str(text).str == text.str
+	assert to_str(7) + to_str(1.5) + to_str(true) == '71.5true'
+}
+
 // The counter, exactly as codegen would emit it: two text slots reading one
 // signal + a click handler that writes it. The full clone → bind → patch loop.
 fn test_counter_text_and_event_loop() {

@@ -17,22 +17,44 @@ struct Source {
 // source_of resolves the @for source `expr` of a template in scope `sc`.
 fn (c &Component) source_of(expr string, sc Scope) !Source {
 	toks := bind.tokens(expr)
+	bare := toks.filter(it.kind != .space)
+	written := expr.trim_space()
 	k := range_at(toks)
 	if k >= 0 { // `0..n` is no value in V, so the runtime makes its numbers
 		lo := c.qualify(toks[..k].map(it.text).join(''), true, sc).trim_space()
 		hi := c.qualify(toks[k + 2..].map(it.text).join(''), true, sc).trim_space()
+		if lo == '' || hi == '' {
+			return error('`${written}` is not a range: it needs both ends, like 0..n')
+		}
 		return Source{'runtime.range(int(${lo}), int(${hi}))', 'int'}
 	}
 	items := c.qualify(expr, true, sc).trim_space()
-	typ := c.type_of(toks.filter(it.kind != .space), sc)
-	if typ.starts_with('map[') || bind.is_soft_keyword(typ) {
-		return error('@for in component ${c.name}: `${expr.trim_space()}` has type ${typ}, and the rows come from an array, or from a range like 0..n')
+	typ := c.type_of(bare, sc)
+	if signal_value(typ) != '' {
+		return error('`${written}` is a signal, and the rows of a @for come from what it holds: ${written}.get()')
+	}
+	real := c.types.real(typ)
+	if real.starts_with('map[') || bind.is_soft_keyword(real) {
+		return error('`${written}` has type ${typ}, and the rows of a @for come from an array, or from a range like 0..n')
 	}
 	item := element(typ)
+	fixed := typ.starts_with('[') && !typ.starts_with('[]') // an array to V is a slice of it
+	all := if fixed { items + '[..]' } else { items }
 	return Source{
-		items: if typ.starts_with('[') && !typ.starts_with('[]') { items + '[..]' } else { items } // a fixed array
+		// V copies a slice that goes to a variable, if the code does not say otherwise
+		items: if fixed || is_slice(bare) { 'unsafe { ${all} }' } else { all }
 		typ:   if c.visible(item) { item } else { '' }
 	}
+}
+
+// is_slice reports whether an expression is a part of an array: `items[1..]`.
+fn is_slice(toks []bind.Token) bool {
+	for k in 1 .. toks.len {
+		if toks[k].text == '[' && after_call(toks, k) == toks.len {
+			return range_at(toks[k + 1..]) >= 0
+		}
+	}
+	return false
 }
 
 // visible reports whether the generated file, which imports only the runtime, can
@@ -74,7 +96,11 @@ fn (c &Component) type_of(toks []bind.Token, sc Scope) string {
 	mut k := 1
 	mut typ := ''
 	name := toks[0].text
-	if l := sc.loop_of(name) {
+	if toks[0].kind == .number {
+		typ = if name.contains('.') { 'f64' } else { 'int' }
+	} else if toks[0].kind == .str {
+		typ = 'string'
+	} else if l := sc.loop_of(name) {
 		typ = if name == l.item { l.typ } else { 'int' }
 	} else if c.is_field(name) {
 		typ = c.types.fields['${c.name}.${name}']
@@ -98,6 +124,8 @@ fn (c &Component) type_of(toks []bind.Token, sc Scope) string {
 				typ = element(typ)
 			}
 			k = end
+		} else if toks[k].text in ['+', '-', '*', '/', '%'] {
+			return typ // that of a sum is the one of its parts
 		} else {
 			return ''
 		}
@@ -108,6 +136,11 @@ fn (c &Component) type_of(toks []bind.Token, sc Scope) string {
 // member_type is the type of `.name` (or `.name(…)`) on a value of type `typ`.
 fn (c &Component) member_type(typ string, name string, called bool) string {
 	if !called {
+		real := c.types.real(typ)
+		if name in ['len', 'cap'] && (real == 'string' || real.starts_with('[')
+			|| real.starts_with('map[')) {
+			return 'int'
+		}
 		return c.types.fields['${typ}.${name}']
 	}
 	if signal_value(typ) != '' && name in ['get', 'peek'] {
@@ -144,13 +177,13 @@ fn element(typ string) string {
 	return if typ.starts_with('[') { typ.all_after(']').trim_space() } else { '' }
 }
 
-// signal_value is the type a signal holds (`&Signal[[]Item]` → `[]Item`), or '' for
-// any other type.
+// signal_value is the type a signal holds (`&Signal[[]Item]` → `[]Item`), or '' for any
+// other type. The file may call vcsr something else: `import vcsr as ui`, `&ui.Signal[int]`.
 fn signal_value(typ string) string {
 	t := typ.trim_left('&')
-	if !t.starts_with('Signal[') && !t.starts_with('vcsr.Signal[') {
+	open := t.index_u8(`[`)
+	if open < 0 || t[..open].all_after('.') != 'Signal' {
 		return ''
 	}
-	open := t.index_u8(`[`)
 	return t[open + 1..closing(t, open)].trim_space()
 }

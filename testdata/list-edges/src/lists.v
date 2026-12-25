@@ -5,7 +5,7 @@
 module main
 
 import store
-import vcsr { Signal, signal }
+import vcsr as ui { Signal, signal }
 
 struct Task {
 	id   int
@@ -14,7 +14,7 @@ struct Task {
 	done bool
 }
 
-@[vcsr.Component]
+@[ui.Component]
 struct Lists {
 	days  [3]string = ['mon', 'tue', 'wed']! // a fixed array
 	sizes []Size    = [.big, .small]
@@ -31,7 +31,7 @@ mut:
 	notes &Signal[[]Note]       = signal([note('n1'), note('n2')])
 	tags  &Signal[[]string]     = signal(['t', 'u'])
 	open  &Signal[bool]         = signal(true)
-	n     &Signal[int]          = signal(2)
+	n     &ui.Signal[int]       = ui.signal(2)
 	pick  &Signal[string]       = signal('u')
 	log   &Signal[string]       = signal('')
 	cmd   &Signal[string]       = signal('')

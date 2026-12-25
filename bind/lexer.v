@@ -49,9 +49,11 @@ const keywords = ['as', 'asm', 'assert', 'atomic', 'break', 'const', 'continue',
 const soft_keywords = ['type', 'bool', 'string', 'rune', 'byte', 'u8', 'u16', 'u32', 'u64', 'usize',
 	'i8', 'i16', 'int', 'i32', 'i64', 'isize', 'f32', 'f64', 'voidptr', 'it']
 
-// is_reserved reports whether V keeps `name` for itself, so no variable can have it.
-pub fn is_reserved(name string) bool {
-	return name in keywords || name in soft_keywords
+// can_be_variable reports whether V takes `name`, an identifier, for a variable.
+pub fn can_be_variable(name string) bool {
+	return name !in keywords && name !in soft_keywords
+		&& name !in ['dump', 'main', 'map', 'nil', 'thread'] && !name.starts_with('_')
+		&& name == name.to_lower()
 }
 
 // is_soft_keyword reports whether `name` is one of soft_keywords.
@@ -114,6 +116,24 @@ pub fn next_is_call(toks []Token, i int) bool {
 		return toks[k].kind == .punct && toks[k].text == '('
 	}
 	return false
+}
+
+// brackets_match reports whether every bracket of `toks` has its pair.
+pub fn brackets_match(toks []Token) bool {
+	mut open := []string{}
+	for t in toks {
+		if t.kind != .punct {
+			continue
+		}
+		if t.text in ['(', '[', '{'] {
+			open << t.text
+		} else if t.text in [')', ']', '}'] {
+			if open.len == 0 || open.pop() + t.text !in ['()', '[]', '{}'] {
+				return false
+			}
+		}
+	}
+	return open.len == 0
 }
 
 // tokens splits a template expression into lossless tokens (see the module doc).

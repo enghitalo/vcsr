@@ -52,6 +52,7 @@ pub:
 	fields    []Field
 	methods   []string
 	types     Types
+	tree      ast.Tree // the template
 	tmpl      slots.CompiledTemplate
 	bplan     bind.BindingPlan
 	style_src string // the scoped CSS (css.scope): style(), and injected by Template.instance()
@@ -116,6 +117,7 @@ pub fn analyze(input AnalyzeInput) !Component {
 		fields:    logic.fields
 		methods:   logic.methods
 		types:     logic.types
+		tree:      tree
 		tmpl:      tmpl
 		bplan:     bplan
 		style_src: style
@@ -182,42 +184,42 @@ pub fn (c &Component) resolves_handler(name string) bool {
 fn (c &Component) check_node(node ast.Node, locals []string) ! {
 	mut scope := locals.clone()
 	if e := node.each {
-		c.check_expr(e.source_expr, locals, false)! // source resolves in outer scope
+		c.check_expr(node, e.source_expr, locals, false)! // source resolves in outer scope
 		for v in [e.index_name, e.item_name].filter(it != '') {
-			if bind.is_reserved(v) || v in ['runtime', 'ctxp'] {
-				return error('@for over `${e.source_expr}` in component ${c.name}: the generated code cannot have a variable called `${v}`')
+			if !bind.can_be_variable(v) || v in ['runtime', 'ctxp'] {
+				return c.wrong(node.pos, '@for over `${e.source_expr}`: the generated code cannot have a variable called `${v}`')
 			}
 			scope << v
 		}
-		if e.item_name == e.index_name {
-			return error('@for over `${e.source_expr}` in component ${c.name}: the index and the item are both called `${e.item_name}`')
+		if e.item_name != '' && e.item_name == e.index_name {
+			return c.wrong(node.pos, '@for over `${e.source_expr}`: the index and the item are both called `${e.item_name}`')
 		}
 		if e.key_expr != '' {
-			c.check_expr(e.key_expr, scope, false)!
+			c.check_expr(node, e.key_expr, scope, false)!
 		}
 	}
 	if cd := node.cond {
-		c.check_expr(cd.expr, scope, false)!
+		c.check_expr(node, cd.expr, scope, false)!
 	}
 	match node.kind {
 		.interpolation {
-			c.check_expr(node.expr, scope, false)!
+			c.check_expr(node, node.expr, scope, false)!
 		}
 		.element {
 			for ev in node.events {
-				if ev.handler_expr.trim_space() in scope {
-					return error('`${ev.handler_expr.trim_space()}` in component ${c.name}: a variable of a @for is not a handler')
+				if ev.handler_expr in scope {
+					return c.wrong(node.pos, '`${ev.handler_expr}` is a variable of a @for, and not a handler')
 				}
-				c.check_expr(ev.handler_expr, scope, true)!
+				c.check_expr(node, ev.handler_expr, scope, true)!
 			}
 			for ab in node.attr_bindings {
-				c.check_expr(ab.expr, scope, false)!
+				c.check_expr(node, ab.expr, scope, false)!
 			}
 			if b := node.binding {
-				c.check_expr(b.target_expr, scope, false)!
+				c.check_expr(node, b.target_expr, scope, false)!
 			}
 			for cb in node.class_bindings {
-				c.check_expr(cb.expr, scope, false)!
+				c.check_expr(node, cb.expr, scope, false)!
 			}
 		}
 		else {} // .text: nothing; .component: forwarded refs resolved later
@@ -228,16 +230,22 @@ fn (c &Component) check_node(node ast.Node, locals []string) ! {
 	}
 }
 
-fn (c &Component) check_expr(expr string, scope []string, is_handler bool) ! {
+fn (c &Component) check_expr(node ast.Node, expr string, scope []string, is_handler bool) ! {
+	if !bind.brackets_match(bind.tokens(expr)) {
+		return c.wrong(node.pos, '`${expr.trim_space()}` has a bracket without its pair')
+	}
 	for id in bind.free_idents(expr) {
 		if id in scope || c.resolves_ref(id) {
 			continue
 		}
-		if is_handler {
-			return error('unknown handler "${id}" in component ${c.name}')
-		}
-		return error('unknown reference "${id}" in component ${c.name}')
+		what := if is_handler { 'handler' } else { 'reference' }
+		return c.wrong(node.pos, 'unknown ${what} "${id}"')
 	}
+}
+
+// wrong is the error of what is wrong at `pos` of the template.
+fn (c &Component) wrong(pos int, what string) IError {
+	return error('${what} (component ${c.name}, ${c.tree.at(pos)} of the template)')
 }
 
 // --- codegen: PLAIN V, no compiler builtins ---------------------------------
@@ -507,8 +515,10 @@ fn (c &Component) emit_list(mut b strings.Builder, id string, i int, s slots.Slo
 		return
 	}
 	lower := c.name.to_lower()
-	source := c.source_of(s.source_expr, sc)!
-	inner := c.inside(sc, s.item_name, s.index_name, source.typ)!
+	source := c.source_of(s.source_expr, sc) or { return c.wrong(s.pos, err.msg()) }
+	inner := c.inside(sc, s.item_name, s.index_name, source.typ) or {
+		return c.wrong(s.pos, err.msg())
+	}
 	loop := inner.loops.last()
 	row_id := '${id}r${i}_'
 	c.emit_template(mut b, row_id, s.row, inner)!
@@ -521,14 +531,11 @@ fn (c &Component) emit_list(mut b strings.Builder, id string, i int, s slots.Slo
 	}
 	call := '${slot}_rows' + if loop.free { '' } else { inner.params() }
 	mut list := sc.name('list')
-	mut lines := []string{}
-	mut from := source.items
-	if sc.params() != '' { // through a variable, as in piece
-		from = sc.name('from')
-		lines << '${from} := ${source.items}'
-	}
-	lines << '${call}(${['ctxp', list, ...outer.map(it.row), from].join(', ')})'
-	c.emit_fn(mut b, sc, '${slot}_read', '(ctxp voidptr, ${list} voidptr)', lines.join('\n\t'))
+	// through a variable, as in piece: from the argument, V takes `[a.get(), b.get()]` for
+	// something else than an array of what they hold
+	from := inner.name('from')
+	args := ['ctxp', list, ...outer.map(it.row), from]
+	c.emit_fn(mut b, sc, '${slot}_read', '(ctxp voidptr, ${list} voidptr)', '${from} := ${source.items}\n\t${call}(${args.join(', ')})')
 
 	list = inner.name('list')
 	items := inner.name('items')
@@ -537,9 +544,11 @@ fn (c &Component) emit_list(mut b strings.Builder, id string, i int, s slots.Slo
 		key := c.qualify(s.key_expr, true, inner)
 		names := bind.tokens(key).filter(it.kind == .ident).map(it.text)
 		n := if s.index_name == '' { inner.name('n') } else { s.index_name }
-		body << 'for ${n} in 0 .. ${items}.len {'
 		if s.item_name in names {
+			body << 'for ${n} in 0 .. ${items}.len {'
 			body << '\tmut ${s.item_name} := ${items}[${n}]'
+		} else {
+			body << 'for ${if s.index_name in names { n } else { '_' }} in 0 .. ${items}.len {'
 		}
 		body << '\t${inner.name('key')} := ${key}'
 		body << '\truntime.add_key(${list}, ${inner.name('key')})'

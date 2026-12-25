@@ -4,7 +4,8 @@
 // rows that are on the page, by key: a row whose item is gone leaves, a row whose
 // item is still there is kept (it moves if it has to, and its bindings follow the
 // new item), and an item without a row gets a new one. So a kept row keeps its
-// elements, and with them what the user typed, the focus and the scroll position.
+// elements, and with them what the user typed. A row that moves keeps the focus and
+// where it is scrolled to as well, if the browser has moveBefore.
 //
 // A row's bindings read the item and its index from signals of the row (see Row),
 // so they are patched like any other binding.
@@ -132,6 +133,12 @@ pub fn patch_list[T](list voidptr, items []T, build fn (row voidptr) View) {
 	from := b.match_rows(items.len)
 	mut old := b.rows
 	if !b.drop_rows(from) {
+		unsafe {
+			if b.rows.data != old.data {
+				old.free()
+			}
+			from.free()
+		}
 		return
 	}
 	mut rows := []ListRow{cap: items.len}

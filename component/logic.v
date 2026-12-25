@@ -20,7 +20,17 @@ struct Types {
 mut:
 	fields   map[string]string
 	returns  map[string]string
-	imported []string // the names it imports by themselves: `import store { Post }`
+	aliases  map[string]string // `type Names = []string`
+	imported []string          // the names it imports by themselves: `import store { Post }`
+}
+
+// real is what `typ` stands for, if it is another name of a type.
+fn (t Types) real(typ string) string {
+	mut out := typ
+	for _ in 0 .. t.aliases.len {
+		out = t.aliases[out] or { return out }
+	}
+	return out
 }
 
 fn parse_logic(source string) !Logic {
@@ -37,6 +47,12 @@ fn parse_logic(source string) !Logic {
 		owner, members := struct_at(text, i) or { continue }
 		for f in parse_fields(members) {
 			types.fields['${owner}.${f.name}'] = f.decl
+		}
+	}
+	for line in text.split('\n') {
+		words := line.trim_space().trim_string_left('pub ').fields()
+		if words.len > 3 && words[0] == 'type' && words[2] == '=' {
+			types.aliases[words[1]] = words[3..].join(' ')
 		}
 	}
 	mut methods := []string{}

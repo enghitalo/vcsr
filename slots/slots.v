@@ -50,9 +50,10 @@ pub mut:
 	target_expr string           // @bind target
 	cond_expr   string           // @if condition
 	source_expr string           // @for source (the `items` in `item in items`)
-	item_name   string           // @for: what the row calls its item
+	item_name   string           // @for: what the row calls its item ('' if it does not ask)
 	index_name  string           // @for: what it calls the item's index ('' if it does not ask)
 	key_expr    string           // @for :key
+	pos         int              // @for: where its element starts in the template
 	handler     string           // @event handler expression
 	modifiers   []string         // @event modifiers, e.g. ['prevent']
 	row         CompiledTemplate // sub-template for cond/list
@@ -276,6 +277,7 @@ fn serialize(node ast.Node, path []int, scope string, ns string, mut sl []SlotDe
 					item_name:   ea.item_name
 					index_name:  ea.index_name
 					key_expr:    ea.key_expr
+					pos:         child.pos
 					row:         compile_node(strip_each(child), scope, inner_ns)!
 				}
 			} else if c := child.cond {
