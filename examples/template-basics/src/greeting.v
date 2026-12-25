@@ -4,7 +4,7 @@ module main
 
 import vcsr { Signal, signal }
 
-@[component]
+@[vcsr.Component]
 struct Greeting {
 mut:
 	name   &Signal[string] = signal('World')

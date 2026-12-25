@@ -5,7 +5,7 @@ module main
 
 import vcsr { Signal, signal }
 
-@[component]
+@[vcsr.Component]
 struct Edges {
 mut:
 	open  &Signal[bool]     = signal(true)

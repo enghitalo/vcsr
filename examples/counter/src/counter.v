@@ -5,10 +5,9 @@ module main
 
 import vcsr { Signal, signal }
 
-// @[component] marks the type for vcsr's compiler. It satisfies the runtime's
-// Component interface through the generated view()/style() (see counter.gen.v),
-// so there's nothing to embed.
-@[component]
+// @[vcsr.Component] marks the struct vcsr generates view() and style() for (see
+// counter.gen.v). There is nothing to embed.
+@[vcsr.Component]
 struct Counter {
 mut:
 	count &Signal[int] = signal(0)

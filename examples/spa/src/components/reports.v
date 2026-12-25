@@ -15,9 +15,8 @@ pub:
 	total f64
 }
 
-@[component]
+@[vcsr.Component]
 pub struct Reports {
-	vcsr.Component
 mut:
 	report  Signal[?Report] = signal(?Report(none))
 	loading Signal[bool]    = signal(true)

@@ -6,9 +6,8 @@ module shared
 
 import vcsr
 
-@[component]
+@[vcsr.Component]
 pub struct Button {
-	vcsr.Component
 pub:
 	label    string
 	on_click fn ()

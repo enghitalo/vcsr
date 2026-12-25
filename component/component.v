@@ -1,7 +1,7 @@
 // Phase 04 — Component model: pair the file triplet, resolve refs, EMIT PLAIN V.
 //
 // A component is three co-located files sharing a basename — `name.v` (logic:
-// the @[component] struct + signal fields + handlers), `name.html` (template),
+// the @[vcsr.Component] struct + signal fields + handlers), `name.html` (template),
 // `name.css` (styles, optional). `analyze` is what vcsr does after reading them
 // off disk: it parses the logic file for the struct's name/fields/methods, the
 // template (phase 01 → 02 → 03), resolves the template's references against the
@@ -68,7 +68,7 @@ pub:
 @[params]
 pub struct AnalyzeInput {
 pub:
-	v    string // the logic file (.v): @[component] struct + handlers
+	v    string // the logic file (.v): @[vcsr.Component] struct + handlers
 	html string // the template file (.html)
 	css  string // the styles file (.css), optional
 }
@@ -613,17 +613,15 @@ pub fn decide_hoist(input HoistInput) HoistDecision {
 
 // --- logic-file parsing -----------------------------------------------------
 
-// parse_logic extracts the @[component] struct's name, fields, and method names
+// parse_logic extracts the component struct's name, fields, and method names
 // from the `.v` logic file. It is a focused scan, not a full V parser: enough to
 // resolve template references and emit codegen receivers.
 fn parse_logic(src string) !(string, []Field, []string) {
-	// Anchor on the @[component] attribute (which immediately precedes the
-	// struct) so a stray "struct" in a doc comment isn't picked up as the name.
-	anchor := index_of(src, '@[component]', 0)
-	start := if anchor >= 0 { anchor } else { 0 }
-	si := find_word_from(src, 'struct', start)
+	// Start at the attribute that marks the component, so that neither another
+	// struct of the file nor a "struct" in a comment is taken for it.
+	si := find_word_from(src, 'struct', component_mark(src))
 	if si < 0 {
-		return error('no @[component] struct found in logic file')
+		return error('no @[vcsr.Component] struct found in logic file')
 	}
 	mut j := si + 'struct'.len
 	for j < src.len && is_space(src[j]) {
@@ -661,6 +659,26 @@ fn parse_logic(src string) !(string, []Field, []string) {
 	return name, parse_fields(body), parse_methods(src, name)
 }
 
+// component_mark is where the attribute that marks the component's struct starts
+// (0 if there is none): `@[vcsr.Component]`, alone or beside others
+// (`@[vcsr.Component; heap]`). `@[component]` is how it was written before V
+// refused attributes that nothing declares. An attribute begins its line, so one
+// that a comment mentions is not taken for it.
+fn component_mark(src string) int {
+	mut at := 0
+	for line in src.split('\n') {
+		text := line.trim_space()
+		if text.starts_with('@[') {
+			names := text[2..].all_before(']').split(';').map(it.trim_space())
+			if names.any(it == 'component' || it.all_after_last('.') == 'Component') {
+				return at
+			}
+		}
+		at += line.len + 1
+	}
+	return 0
+}
+
 fn parse_fields(body string) []Field {
 	mut out := []Field{}
 	for raw in body.split('\n') {
@@ -675,7 +693,7 @@ fn parse_fields(body string) []Field {
 				continue
 			}
 		}
-		// embedded struct (`vcsr.Component`): a single token, no field name
+		// embedded struct (`Base`): a single token, no field name
 		if !line.contains(' ') && !line.contains('\t') {
 			continue
 		}

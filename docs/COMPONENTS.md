@@ -11,7 +11,7 @@ the performance reasoning behind the composition strategy. Read alongside
 
 ## 1. A component is a file triplet
 
-A component is a `@[component]` struct plus its co-located template and styles,
+A component is a `@[vcsr.Component]` struct plus its co-located template and styles,
 sharing a basename:
 
 ```

@@ -4,7 +4,5 @@ module components
 
 import vcsr
 
-@[component]
-pub struct NotFound {
-	vcsr.Component
-}
+@[vcsr.Component]
+pub struct NotFound {}

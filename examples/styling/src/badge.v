@@ -1,7 +1,9 @@
 // Badge — a second component that also styles a `.label`.
 module main
 
-@[component]
+import vcsr
+
+@[vcsr.Component]
 struct Badge {
 	text string = 'Badge'
 }

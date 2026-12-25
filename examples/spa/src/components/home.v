@@ -5,9 +5,8 @@ module components
 import vcsr { Signal, signal }
 import store { AppStore }
 
-@[component]
+@[vcsr.Component]
 pub struct Home {
-	vcsr.Component
 mut:
 	count Signal[int] = signal(0)
 }

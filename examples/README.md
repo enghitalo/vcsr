@@ -31,7 +31,7 @@ screenshot in its README taken by
 A component is a **file triplet** sharing a basename (see
 [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md)):
 
-- `name.v` — logic: a `@[component]` struct, its signal fields, event handlers
+- `name.v` — logic: a `@[vcsr.Component]` struct, its signal fields, event handlers
   and computed methods. **No `view()`/`style()`**: vcsr generates those.
 - `name.html` — the template in vcsr's dialect. What works today is listed in
   [docs/REVIEW-2026-10.md](../docs/REVIEW-2026-10.md#what-renders-today).

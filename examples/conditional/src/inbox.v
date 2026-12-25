@@ -3,7 +3,7 @@ module main
 
 import vcsr { Signal, signal }
 
-@[component]
+@[vcsr.Component]
 struct Inbox {
 mut:
 	unread  &Signal[int]    = signal(0)

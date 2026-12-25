@@ -1,7 +1,7 @@
 // Phase 04 — Component model: pair the file triplet, resolve refs, EMIT PLAIN V.
 //
 // GOAL: a component is three co-located files sharing a basename — `name.v`
-// (logic: the @[component] struct + signals + handlers), `name.html` (template),
+// (logic: the @[vcsr.Component] struct + signals + handlers), `name.html` (template),
 // `name.css` (styles, optional). vcsr pairs them, resolves the template's
 // references against the struct's fields/methods, and GENERATES `name.gen.v`:
 // plain V implementing `view()`/`style()` that imports only the vcsr runtime.
@@ -17,9 +17,8 @@ import vcsr.css
 // A component fixture: the three files' contents. `analyze` is what vcsr does
 // after reading them off disk (paired by basename).
 const counter_v = '
-@[component]
+@[vcsr.Component]
 pub struct Counter {
-	vcsr.Component
 mut:
 	count vcsr.Signal[int] = signal(0)
 }
@@ -43,6 +42,18 @@ fn test_extracts_struct_and_fields() {
 	assert c.name == 'Counter'
 	assert c.signal_field('count')!.typ == 'int'
 	assert c.has_method('inc')
+}
+
+fn test_the_mark_says_which_struct_is_the_component() {
+	// another struct of the file, or a comment that names the mark, is not it
+	for mark in ['@[vcsr.Component]', '@[Component]', '@[vcsr.Component; heap]',
+		'@[heap; vcsr.Component]', '@[component]'] {
+		c := analyze(
+			v:    'struct Item { id int }\n// @[vcsr.Component] marks the struct of a component\n${mark}\nstruct List { size int }'
+			html: '<p>{{ size }}</p>'
+		)!
+		assert c.name == 'List', mark
+	}
 }
 
 fn test_template_refs_resolve_against_struct() {
@@ -140,7 +151,7 @@ fn test_class_bindings_become_toggle_and_classes_slots() {
 
 fn test_detects_child_composition() {
 	c := analyze(
-		v:    '@[component]\npub struct Page { vcsr.Component }'
+		v:    '@[vcsr.Component]\npub struct Page {}'
 		html: '<main><Button :label="ok" @click="noop" /></main>'
 		css:  ''
 	)!
@@ -160,7 +171,7 @@ fn test_single_route_component_stays_local() {
 // --- codegen for text parts, the shared lexer, and anchors -------------------
 
 const greet_v = '
-@[component]
+@[vcsr.Component]
 struct Greet {
 mut:
 	name vcsr.Signal[string] = signal("V")
@@ -204,7 +215,7 @@ fn test_compiles_with_stock_v_ignores_interpolation_and_escaped_dollar() {
 // --- review of #15: regressions (#18 #22 #23 #24 #30) ------------------------
 
 const kw_v = '
-@[component]
+@[vcsr.Component]
 struct Field {
 mut:
 	type  string = "text"
@@ -230,7 +241,7 @@ fn test_fields_named_like_soft_keywords_are_qualified() {
 fn test_format_specifiers_are_left_alone_by_codegen() {
 	// #23: `:.2f` is not a reference (and not rewritten when a field shares its letter)
 	src := analyze(
-		v:    '@[component]\nstruct Cart {\nmut:\n\tprice vcsr.Signal[f64] = signal(1.5)\n\tf int\n\tx int\n}'
+		v:    '@[vcsr.Component]\nstruct Cart {\nmut:\n\tprice vcsr.Signal[f64] = signal(1.5)\n\tf int\n\tx int\n}'
 		html: "<p>{{ '\${price:.2f} \${x:x}' }}</p>"
 	)!.codegen()!.source
 	assert src.contains("runtime.to_str('\${c.price.get():.2f} \${c.x:x}')")
@@ -253,7 +264,7 @@ fn test_literal_dollar_words_in_user_strings_still_compile_with_stock_v() {
 fn test_no_component_tag_survives_in_the_skeleton() {
 	// the COMPONENTS.md invariant (#18): the browser never sees `<Button>`
 	c := analyze(
-		v:    '@[component]\npub struct Page { vcsr.Component }'
+		v:    '@[vcsr.Component]\npub struct Page {}'
 		html: '<main><Link to="/">Home</Link><Button :label="ok" @click="noop" /><p>x</p></main>'
 	)!
 	assert c.tmpl.html == '<main><!----><!----><p>x</p></main>'
@@ -275,7 +286,7 @@ fn test_a_signal_is_read_unless_its_own_api_follows() {
 }
 
 const kw_member_v = '
-@[component]
+@[vcsr.Component]
 struct Nav {
 mut:
 	match vcsr.Signal[string] = signal("final")
