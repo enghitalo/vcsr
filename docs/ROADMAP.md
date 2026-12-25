@@ -30,7 +30,7 @@ ships an example under `examples/` whose README shows a screenshot taken by
 - [x] **4. `@if` / `@else`** ★ `examples/conditional`
   Anchor-based conditional rendering of the row sub-template, with its own
   slots bound while shown and disposed when hidden; `@else-if` chains.
-- [ ] **5. `@for` keyed lists** ★ `examples/todo`
+- [x] **5. `@for` keyed lists** ★ `examples/todo`
   Rows cloned from the row sub-template per item of a `Signal[[]T]`, the loop
   variable (and index) in scope, rows reused by `:key`.
 - [ ] **6. Events and forms** ★

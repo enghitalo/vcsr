@@ -1,0 +1,42 @@
+<!-- The edge cases of @for (roadmap 5). Both checks drive the page with `cmd` and
+     compare what it shows with ../renders.txt. -->
+<main class="lists">
+  <input class="run" @bind="cmd" @input="run">
+
+  <!-- what a source can be: a signal, a field, a fixed array, an alias, a method, a
+       range, any expression that gives an array, one written in place too -->
+  <p class="sources"><b @for="t in tags">{{ t }}</b><b @for="d in days[1..]">{{ d }}</b><b @for="d in days">{{ d }}</b><b @for="x in names">{{ x }}</b><b @for="t in shown(false)">{{ t.id }}</b><b @for="i in n - 1 .. n * 2">{{ i }}</b><b @for="t in tasks.sorted(a.name < b.name)">{{ t.name }}</b><b @for="w in 'p q'.split(' ')">{{ w }}</b><b @for="i in n..0">never</b><b @for="s in [pick, log]">{{ s }}</b><b @for="i in [n, 7]">{{ i }}</b><b @for="o in [open, false]">{{ o }}</b></p>
+
+  <!-- items of types only V knows: an enum, a sum type, arrays, structs of another
+       module with lists inside, down to three loops -->
+  <p class="types"><i @for="s in sizes" :key="s">{{ s }}</i><i @for="c in cells">{{ c }}</i><i @for="line in grid"><u @for="f in line">{{ f }}</u></i><i @for="k in keys" :key="k.id">{{ k.id }}</i><i @for="r in rows">{{ r.id }}</i></p>
+  <div class="posts"><article @for="(i, post) in posts" :key="post.id"><h3 :lang="post.attrs['lang']">{{ i + 1 }}. {{ post.title }} in {{ title }}, {{ post.attrs['lang'] }}</h3><p @for="(j, c) in post.comments" :key="c.by">{{ c.by }}<b @for="k in c.likes" @click="say('${post.title}/${c.by}/${k} ${i}${j}')">{{ post.id }}{{ c.by }}{{ k }}{{ i }}{{ j }}</b></p><i @for="tag in post.tags">{{ tag }}</i></article></div>
+
+  <!-- names: ones the generated code would use itself, a member's, one loop's inside
+       another's, and `_` for one that is not wanted -->
+  <ul class="names">
+    <li @for="(list, items) in tasks" :key="items.id">{{ list }}{{ items.name }}</li>
+    <li @for="(n, key) in tasks" :key="key.id"><b @if="key.id > n">{{ n }}{{ key.id }}</b></li>
+    <li @for="(row, l) in tasks" @click="say(l.name + title)">{{ row }}{{ l.name }}{{ title }}<b @for="row2 in l.subs">{{ row }}{{ row2 }}</b></li>
+    <li @for="tags in tags">{{ tags }}<b @for="tags in [tags.len, 7]">{{ tags }}</b></li>
+    <li @for="(value0, from) in posts" :key="from.id">{{ value0 }}{{ from.title }}<b @if="value0 > 0">{{ from.id }}</b></li>
+    <li @for="n in tasks" :key="n.id">{{ n.name }}</li>
+    <li @for="_ in 0..n">-</li>
+    <li @for="(error, _) in tags">{{ error }}</li>
+    <li @for="(_, t) in tasks" :key="t.id">{{ t.name }}<b @for="id in [n, t.id]">{{ id }}</b></li>
+    <li @for="(_, _) in tags" :key="n">-<b @for="s in [title, pick]">{{ s }}</b></li>
+  </ul>
+
+  <!-- rows that need their place: in a table, a <select>, <svg>; beside text; a list
+       that is a branch; a child component, which leaves nothing until roadmap 7 -->
+  <table class="rows"><tbody><tr @for="t in tasks" :key="t.id"><td>{{ t.id }}</td><td @for="s in t.subs">{{ s }}</td></tr></tbody></table>
+  <select class="pick" @bind="pick"><option @for="t in tags" :key="t" :value="t">{{ t }}</option></select>
+  <svg class="dots" viewBox="0 0 9 9"><circle @for="i in 0..n" cy="4" r="1" :cx="i * 3"></circle></svg>
+  <p class="between">a {{ n }} <b @for="t in tags">{{ t }}</b> z<Link @for="t in tags" to="/">{{ t }}</Link></p>
+  <div class="branch"><ul @if="open"><li @for="t in tags">{{ t }}</li></ul><p @else><i @for="t in tasks">{{ t.id }}</i></p></div>
+
+  <!-- rows that keep their elements while they move; every kind of binding in a row -->
+  <ul class="moving"><li @for="(i, t) in tasks" :key="t.id" :title="t.name" class="task" :class="t.name" class:done="t.done" class:first="i == 0"><input><span>{{ t.name }}</span></li></ul>
+  <p class="notes"><input @for="note in notes" @bind="note.text"><b @for="note in notes">{{ note.text.get() }}</b></p>
+  <p class="log">{{ log }}</p>
+</main>

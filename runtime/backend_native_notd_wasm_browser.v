@@ -155,6 +155,9 @@ fn dom_on_input(r NodeRef, id int, gen int) {
 fn dom_insert_before(r NodeRef, anchor NodeRef) {
 	mut n := node_of(r)
 	at := node_of(anchor)
+	if vcsr_moves_blur && n.parent != unsafe { nil } && n.has_focus() {
+		blur()
+	}
 	n.detach()
 	mut par := at.parent
 	if par == unsafe { nil } {
@@ -169,15 +172,22 @@ fn dom_insert_before(r NodeRef, anchor NodeRef) {
 // it is still on the page: the handlers of its ancestors run right here.
 fn dom_remove(r NodeRef) {
 	mut n := node_of(r)
-	if vcsr_focused != unsafe { nil } && n.contains(vcsr_focused) {
+	if n.has_focus() {
 		blur()
 	}
 	n.detach()
 }
 
 __global (
-	vcsr_focused &Node = unsafe { nil } // the mock's document.activeElement
+	vcsr_focused    &Node = unsafe { nil } // the mock's document.activeElement
+	vcsr_moves_blur bool // see moves_blur
 )
+
+// moves_blur says whether moving the focused node, or one around it, blurs it: so it
+// is in a browser that has no moveBefore. The mock starts as one that has it.
+pub fn moves_blur(yes bool) {
+	vcsr_moves_blur = yes
+}
 
 // focus moves the focus to `n`, as a click or a Tab does.
 fn focus(n &Node) {
@@ -197,6 +207,11 @@ fn blur() {
 	vcsr_focused = unsafe { nil }
 	fire(lost, 'blur')
 	fire(lost, 'focusout')
+}
+
+// has_focus reports whether the focused node is `n` or inside it.
+fn (n &Node) has_focus() bool {
+	return vcsr_focused != unsafe { nil } && n.contains(vcsr_focused)
 }
 
 // contains reports whether `other` is `n` or inside it.

@@ -129,8 +129,8 @@ fn test_only_code_is_read_for_the_component() {
 		assert component_name('${line}\n// ${mark}\nstruct Item { id int }\n${mark}\nstruct List { size int }') == 'List', line
 	}
 	// a file cut short is V's to report
-	for tail in ['fn (l List', "const s = 'open", "const s = r'open", 'const s = "\\', '/* open',
-		'// end', '/', '@[', '@[heap'] {
+	for tail in ['fn (l List', 'fn (l List) add(', "const s = 'open", "const s = r'open", 'const s = "\\',
+		'/* open', '// end', '#flag -lm', '/', '@[', '@[heap'] {
 		assert component_name('${mark}\nstruct List { size int }\n${tail}') == 'List', tail
 		assert component_name('struct List { size int }\n${tail}') == 'List', tail
 	}
@@ -304,6 +304,28 @@ fn test_codegen_qualifies_inside_string_interpolation_and_skips_keywords() {
 	assert src.contains('runtime.to_str(int(g.n.get()) < 10)')
 }
 
+fn test_comments_stay_out_of_the_generated_code() {
+	src := greet_src('<p @click="name.set(label()) // again">{{ n /* how many :( */ + 1 }} {{ name // whose }}</p>')
+	assert src.contains('runtime.to_str(g.n.get()   + 1)')
+	assert src.contains('runtime.to_str(g.name.get())') // a `//` would take the `)`
+	assert src.contains('g.name.set(g.label())')
+	assert !src.contains('again') && !src.contains('many') && !src.contains('whose')
+	shop_error('<p>{{ /* later */ }}</p>', '`/* later */` is only a comment')
+}
+
+// a handler that is only a name is a method to call, and a @bind is a signal: also with a
+// comment beside them
+fn test_a_comment_beside_a_name_changes_nothing() {
+	for handler in ['label', 'label /* ten times */', 'label // ten times', '/*/ x */ label'] {
+		assert greet_src('<p @click="${handler}"></p>').contains('\tg.label()\n'), handler
+	}
+	for target in ['name', 'name // who', '/* who */ name'] {
+		src := greet_src('<input @bind="${target}">')
+		assert src.contains('runtime.to_str(g.name.get())') && src.contains('g.name.set(v)'), target
+	}
+	shop_error('<p><b @for="x in items" @click="x /* it */"></b></p>', '`x` is a variable of a @for, and not a handler')
+}
+
 fn test_codegen_escapes_dollar_in_literal_text() {
 	src := greet_src('<p>Cost: $5 for {{ name }}</p>')
 	assert src.contains("'Cost: \\$5 for '")
@@ -425,13 +447,6 @@ fn test_unknown_type_or_it_reference_is_a_vcsr_error() {
 	analyze(v: greet_v, html: '<p>{{ [1, 2].filter(it > n).len }}</p>')!
 }
 
-fn test_for_count_is_parenthesized_and_handles_ranges() {
-	range_src := greet_src('<ul><li @for="i in 0..n">{{ i }}</li></ul>')
-	assert range_src.contains('return if (g.n.get()) > (0) { (g.n.get()) - (0) } else { 0 }')
-	sum_src := greet_src('<ul><li @for="w in name.split(\' \') + [\'x\']">{{ w }}</li></ul>')
-	assert sum_src.contains("return (g.name.get().split(' ') + ['x']).len")
-}
-
 fn test_handler_value_is_trimmed() {
 	c := analyze(
 		v:    counter_v
@@ -466,4 +481,342 @@ fn test_class_binding_in_any_case_keeps_the_static_class() {
 	)!
 	assert c.tmpl.slots.map(it.kind.str()) == ['classes'] && c.tmpl.slots[0].name == 'keep'
 	assert c.codegen()!.source.contains('.dyn[') // dynamic: not tree-shaken
+}
+
+// --- @for: rows, their scope, and the type of the items (roadmap 5) ---------------
+
+const shop_v = '
+import store { Post }
+
+@[vcsr.Component]
+struct Shop {
+	days  [2]string = ["mon", "tue"]!
+	theme Theme
+mut:
+	items  &Signal[[]Item] = signal([]Item{})
+	tags   []string @[required] // plain
+	load   fn () []string = fn () []string {
+		mut tags := []string{}
+		tags << "new"
+		return tags
+	}
+	n      &Signal[int] = signal(3)
+	posts  []Post
+	times  []time.Time
+	groups [][]string
+	prices map[string]f64
+	rates  Rates
+	name   string
+	others Others
+	sales  Sales
+	ring   Ring
+}
+
+struct Item {
+	id    int
+	label string
+	sizes []Size // of another file
+	note  &Signal[string]
+	attrs map[string]string
+}
+
+type Rates = map[string]f64
+pub type Sales = Rates
+type Ring = Loop
+type Loop = Ring
+
+struct Year {
+	rates Rates = Rates(map[string]f64{})
+}
+
+struct Theme {
+	colors []&Color
+	len    []string
+}
+
+struct Color { shades []string }
+
+fn (mut s Shop) open(all bool) []Item { return s.items.get() }
+fn (mut s Shop) hidden() ![]Item { return []Item{} }
+fn (s &Shop) recent() []Item { return s.items.get()[..3] }
+fn (t Theme) dark() []Color { return [] }
+fn (mut s Shop) buy(id int) {}
+'
+
+fn shop_src(html string) string {
+	c := analyze(v: shop_v, html: html) or { panic(err) }
+	return c.codegen() or { panic(err) }.source
+}
+
+fn shop_error(html string, wants ...string) {
+	mut msg := 'no error'
+	if c := analyze(v: shop_v, html: html) {
+		c.codegen() or { msg = err.msg() }
+	} else {
+		msg = err.msg()
+	}
+	for w in wants {
+		assert msg.contains(w), '${html}: "${msg}" should mention "${w}"'
+	}
+}
+
+// fn_src is the text of one function of the generated code
+fn fn_src(src string, name string) string {
+	return src.all_after('fn ${name}').all_before('\n}\n')
+}
+
+// a row is a template of its own, whose helpers take the row: the item and its index
+// come from the row's signals, the component from the row's ctx
+fn test_for_rows_read_their_item() {
+	src := shop_src('<ul><li @for="(i, item) in items" :key="item.id" @click="buy(item.id)" class:odd="i % 2 == 1">{{ item.label }}</li></ul>')
+	assert src.contains("html:  '<ul><!----></ul>'")
+	assert src.contains("html:  '<li></li>'")
+	assert src.contains('runtime.bind_list_ctx(mut ins, 0, voidptr(&s), shop_slot0_read)')
+	assert fn_src(src, 'shop_slot0_read') == '(ctxp voidptr, list voidptr) {
+	mut s := unsafe { &Shop(ctxp) }
+	from := s.items.get()
+	shop_slot0_rows(ctxp, list, from)'
+	assert fn_src(src, 'shop_slot0_rows') == '(_ voidptr, list voidptr, items []Item) {
+	for i := 0; i < items.len; i++ {
+		mut item := items[i]
+		key := item.id
+		runtime.add_key(list, key)
+	}
+	runtime.patch_list[Item](list, items, shop_r0_view)'
+	assert src.contains('fn shop_r0_slot0_evt(ctxp voidptr) {
+	mut row := unsafe { &runtime.ForRow[Item](ctxp) }
+	mut s := unsafe { &Shop(row.ctx) }
+	mut item := row.item.get()
+	s.buy(item.id)
+}')
+	assert src.contains('fn shop_r0_slot1_get(ctxp voidptr) bool {
+	mut row := unsafe { &runtime.ForRow[Item](ctxp) }
+	i := row.index.get()
+	return i % 2 == 1
+}')
+}
+
+// the items' type is read off the logic file, through members, calls and slices
+fn test_for_names_the_type_of_the_items() {
+	for source, typ in {
+		'items':                             'Item'
+		'items.get()':                       'Item'
+		'items.filter(it.id > n)':           'Item'
+		'items.sorted(a.id < b.id)[1..]':    'Item'
+		'open(true)':                        'Item'
+		'recent()':                          'Item'
+		'theme.dark()':                      'Color'
+		'tags':                              'string'
+		'days':                              'string'
+		'theme.colors':                      '&Color'
+		'theme.colors[0].shades':            'string'
+		'theme.len':                         'string'
+		'0..n':                              'int'
+		'n - 1 .. items.len':                'int'
+		'items[0].sizes':                    'Size'
+		'open(items[0].id > (1)).reverse()': 'Item'
+	} {
+		src := shop_src('<ul><li @for="x in ${source}">{{ x }}</li></ul>')
+		assert src.contains('runtime.patch_list[${typ}](list, items, shop_r0_view)'), source
+	}
+	assert shop_src('<ul><li @for="x in 0..n">{{ x }}</li></ul>').contains('from := runtime.range(int(0), int(s.n.get()))\n')
+	// a fixed array is not an array to V, a slice of it is; and the variable is no copy
+	assert shop_src('<ul><li @for="x in days">{{ x }}</li></ul>').contains('from := unsafe { s.days[..] }\n')
+	assert shop_src('<ul><li @for="x in items[1 .. n] ">x</li></ul>').contains('from := unsafe { s.items.get()[1 .. s.n.get()] }\n')
+	assert shop_src('<ul><li @for="x in groups[n]">x</li></ul>').contains('from := s.groups[s.n.get()]\n')
+	assert shop_src('<ul><li @for="x in open(tags[1..].len > 1)">x</li></ul>').contains('from := s.open(s.tags[1..].len > 1)\n')
+}
+
+// `_` is a name that the template does not ask for
+fn test_for_with_names_that_are_not_wanted() {
+	src := shop_src('<ul><li @for="(_, item) in items" :key="item.id">{{ item.label }}</li></ul>')
+	assert src.contains('	for n := 0; n < items.len; n++ {
+		mut item := items[n]
+')
+	only := shop_src('<ul><li @for="(_, _) in items" :key="name">{{ n }}</li></ul>')
+	assert only.contains('	for n := 0; n < items.len; n++ {
+		key := s.name
+')
+	assert shop_src('<ul><li @for="(i, _) in items" :key="i">x</li></ul>').contains('	for i := 0; i < items.len; i++ {
+		key := i
+')
+}
+
+// a file can give vcsr another name, for the types of its signals too
+fn test_signals_of_a_vcsr_imported_as_another_name() {
+	c := analyze(
+		v:    '
+import vcsr as rx
+
+@[rx.Component]
+struct Probe {
+mut:
+	count &rx.Signal[int]      = rx.signal(7)
+	tags  &rx.Signal[[]string] = rx.signal([]string{})
+}
+'
+		html: '<p>{{ count }}<b @for="tag in tags">{{ tag }}</b></p>'
+	)!
+	assert c.signal_field('count')!.typ == 'int'
+	src := c.codegen()!.source
+	assert src.contains('runtime.to_str(p.count.get())')
+	assert src.contains('from := p.tags.get()\n') && src.contains('runtime.patch_list[string](')
+}
+
+fn test_a_type_that_only_speaks_of_a_signal_is_none() {
+	c := analyze(
+		v:    '
+import vcsr
+
+@[vcsr.Component]
+struct Probe {
+mut:
+	one   &vcsr.Signal[int] = vcsr.signal(1)
+	two   & vcsr.Signal[int] = vcsr.signal(2)
+	three &/* c */vcsr.Signal[int] = vcsr.signal(3)
+	maybe ?&vcsr.Signal[int]
+	give  fn () &vcsr.Signal[int] = unsafe { nil }
+	all   []&vcsr.Signal[int]
+	by    map[string]&vcsr.Signal[int]
+}
+'
+		html: '<p>{{ one }}</p>'
+	)!
+	for name in ['one', 'two', 'three'] {
+		assert c.signal_field(name)!.typ == 'int', name
+	}
+	for name in ['maybe', 'give', 'all', 'by'] {
+		assert c.signal_field(name) == none, name
+	}
+}
+
+// where the file does not say it, or the generated code cannot name it (it imports
+// only the runtime), the type is V's to find: a type parameter
+fn test_for_leaves_other_types_to_v() {
+	for source in ['posts', 'times', 'name.split(",")', 'hidden() or { [] }', 'others.list',
+		'items.map(it.id)', '[1, 2]', 'n == 2', 'ring'] {
+		src := shop_src("<ul><li @for='x in ${source}'>{{ x }}</li></ul>")
+		assert src.contains('fn shop_slot0_rows[T](_ voidptr, list voidptr, items []T) {'), source
+		assert src.contains('runtime.patch_list[T](list, items, shop_r0_view[T])'), source
+		assert src.contains('fn shop_r0_slot0_get[T](ctxp voidptr) string {'), source
+		assert src.contains('runtime.ForRow[T](ctxp)'), source
+	}
+	// inside, a list of a known type names it, and one of an unknown type takes the row
+	// around it, only for V to find that one's type
+	src := shop_src("<ul><li @for='post in posts'><b @for='item in items'>{{ item.id }}{{ post.title }}</b><i @for='tag in post.tags'>{{ tag }}</i></li></ul>")
+	assert src.contains('shop_r0_slot0_rows[T](ctxp, list, from)')
+	assert src.contains('fn shop_r0_slot0_rows[T](_ voidptr, list voidptr, items []Item) {')
+	assert src.contains('shop_r0_slot1_rows(ctxp, list, row, from)')
+	assert src.contains('fn shop_r0_slot1_rows[T, U](_ voidptr, list voidptr, _ &runtime.ForRow[T], items []U) {')
+	assert src.contains('runtime.patch_list[U](list, items, shop_r0_r1_view[T, U])')
+}
+
+// a loop variable wins over a member of the component with its name, also in the
+// lists inside; what the generated code names itself keeps clear of both
+fn test_for_variables_shadow_and_are_not_shadowed() {
+	src := shop_src('<ul><li @for="(name, tags) in items" :key="tags.id"><p>{{ name }}{{ tags.label }}{{ n }}</p><b @for="n in tags.sizes">{{ n }}{{ name }}</b></li></ul>')
+	assert src.contains('runtime.to_str(name) + runtime.to_str(tags.label) + runtime.to_str(s.n.get())')
+	assert src.contains('runtime.to_str(n) + runtime.to_str(name)')
+	inner := fn_src(src, 'shop_r0_r1_slot0_get')
+	assert inner.contains('mut row2 := unsafe { &runtime.ForRow[Size](ctxp) }')
+	assert inner.contains('mut row := unsafe { &runtime.ForRow[Item](row2.ctx) }')
+	assert !inner.contains('mut s :=') // it does not use the component
+
+	clash := shop_src('<ul><li @for="(row, s) in items" :key="s.id" @click="buy(s.id)">{{ name }}{{ row }}</li></ul>')
+	assert clash.contains('mut row_ := unsafe { &runtime.ForRow[Item](ctxp) }
+	mut s_ := unsafe { &Shop(row_.ctx) }
+	mut s := row_.item.get()
+	s_.buy(s.id)')
+	assert clash.contains('return runtime.to_str(s_.name) + runtime.to_str(row)')
+	for name in ['list', 'items', 'key', 'n', 'v', 'holds0', 'value0', 'from'] {
+		row := '<b @if="${name}.id > 0">{{ ${name}.label }}</b><input @bind="${name}.note"><i @for="x in ${name}.sizes" :key="x">{{ x }}</i>'
+		for source in ['open(true)', 'posts'] {
+			names_once(shop_src('<ul><li @for="${name} in ${source}" :key="${name}.id">${row}</li></ul>'))
+		}
+	}
+}
+
+// names_once checks that no fn of the generated code gives a name twice, to its
+// parameters and its variables: V refuses that
+fn names_once(src string) {
+	for f in src.split('\nfn ')[1..] {
+		mut names := f.all_after('(').all_before(')').split(', ').map(it.all_before(' '))
+		for line in f.split_into_lines().map(it.trim_space()) {
+			if line.starts_with('for ') || line.contains(' := ') {
+				names << line.trim_string_left('for ').trim_string_left('mut ').all_before(' ')
+			}
+		}
+		names = names.filter(it != '_')
+		for k, name in names {
+			assert name !in names[..k], f
+		}
+	}
+}
+
+// a chain, a list and a two-way binding in a row take the row too
+fn test_blocks_inside_a_row() {
+	src := shop_src('<ul><li @for="item in items"><p @if="item.id > n">{{ item.id }}</p><p @else>{{ name }}</p><input @bind="item.note"></li></ul>')
+	assert fn_src(src, 'shop_r0_slot0_pick') == '(ctxp voidptr) int {
+	mut row := unsafe { &runtime.ForRow[Item](ctxp) }
+	mut s := unsafe { &Shop(row.ctx) }
+	mut item := row.item.get()
+	holds0 := item.id > s.n.get()
+	if holds0 {
+		return 0
+	}
+	return 1'
+	assert src.contains('return runtime.to_str(item.note.get())')
+	assert src.contains('item.note.set(v)')
+}
+
+fn test_for_errors() {
+	shop_error('<ul><li @for="type in items">x</li></ul>', '`items`', 'called `type`')
+	shop_error('<ul><li @for="runtime in items">x</li></ul>', 'called `runtime`')
+	shop_error('<ul><li @for="(match, x) in items">x</li></ul>', 'called `match`')
+	for name in ['_item', 'theItem', 'Item', 'char', 'dump', 'main', 'map', 'nil', 'thread', 'uint',
+		'ctxp'] {
+		shop_error('<ul><li @for="${name} in items">x</li></ul>', 'called `${name}`')
+	}
+	shop_error('<ul><li @for="(x, x) in items">x</li></ul>', 'both called `x`')
+	shop_error('<ul><li @for="(k, p) in prices">x</li></ul>', '`prices` has type map[string]f64', 'array')
+	shop_error('<ul><li @for="c in name">x</li></ul>', '`name` has type string')
+	shop_error('<ul><li @for="i in n">x</li></ul>', '`n` has type int', '0..n')
+	shop_error('<ul><li @for="i in 5">x</li></ul>', '`5` has type int', '0..n')
+	shop_error('<ul><li @for="i in 1.5">x</li></ul>', '`1.5` has type f64')
+	shop_error('<ul><li @for=\'c in "abc"\'>x</li></ul>', 'has type string')
+	shop_error('<ul><li @for="i in items.len - 1">x</li></ul>', '`items.len - 1` has type int')
+	shop_error('<ul><li @for="i in prices.len">x</li></ul>', '`prices.len` has type int')
+	shop_error('<ul><li @for="i in name.len">x</li></ul>', '`name.len` has type int')
+	shop_error('<ul><li @for="i in tags.cap">x</li></ul>', '`tags.cap` has type int')
+	shop_error('<ul><li @for="i in rates.len">x</li></ul>', '`rates.len` has type int')
+	shop_error('<ul><li @for="r in rates">x</li></ul>', '`rates` has type Rates', 'array')
+	shop_error('<ul><li @for="r in sales">x</li></ul>', '`sales` has type Sales', 'array')
+	shop_error('<ul><li @for="i in items"><b @for="c in i.note">x</b></li></ul>', '`i.note` is a signal', 'i.note.get()')
+	shop_error('<ul><li @for="(i, x) in items"><b @for="j in i">x</b></li></ul>', '`i` has type int')
+	shop_error('<ul><li @for="i in items"><b @for="a in i.attrs">x</b></li></ul>', '`i.attrs` has type map[string]string')
+	shop_error('<ul><li @for="i in 0..">x</li></ul>', '`0..` is not a range', '0..n')
+	shop_error('<ul><li @for="i in ..n">x</li></ul>', '`..n` is not a range')
+	for source in ['items[', 'items[0)', 'items]'] {
+		shop_error('<ul><li @for="x in ${source}">x</li></ul>', '`${source}` has a bracket without its pair')
+	}
+	shop_error('<ul><li @for="x in nope">x</li></ul>', 'unknown reference "nope"')
+	shop_error('<ul><li @for="x in dark()">x</li></ul>', 'unknown reference "dark"') // it is a method of Theme
+	shop_error('<ul><li @for="x in items" :key="y.id">x</li></ul>', 'unknown reference "y"')
+	shop_error('<ul><li @for="x in items" @click="sell(x.id)">x</li></ul>', 'unknown handler "sell"')
+	shop_error('<ul><li @for="x in x.items">x</li></ul>', 'unknown reference "x"') // not in scope yet
+	shop_error('<ul><li @for="x in items">x</li><li>{{ x }}</li></ul>', 'unknown reference "x"') // no longer
+	shop_error('<ul><li @for="buy in items" @click=" buy ">x</li></ul>', '`buy`', 'not a handler') // a method too
+	shop_error('<ul>' + '<li @for="x in times">'.repeat(15) + '</li>'.repeat(15) + '</ul>', 'too many @for', 'line 1, col 313')
+	// they say where: the element, or the {{ }}
+	for li, col in {
+		'<li @for="i in n">x</li>':              3
+		'<li @for="Item in items">x</li>':       3
+		'<li @for="(x, x) in items">x</li>':     3
+		'<li @for="x in items" :key="y">x</li>': 3
+		'<li @click="nope">x</li>':              3
+		'<li :title="nope">x</li>':              3
+		'<li>a {{ nope }}</li>':                 9
+	} {
+		shop_error('<ul>\n\n\t\t${li}</ul>', ' (component Shop, line 3, col ${col} of the template)')
+	}
 }

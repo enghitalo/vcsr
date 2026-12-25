@@ -44,10 +44,12 @@ pub:
 	expr string
 }
 
-// Keyed list render: @for="item in source" :key="key_expr".
+// Keyed list render: @for="item in source" or @for="(i, item) in source", with an
+// optional :key="key_expr".
 pub struct Each {
 pub:
-	item_name   string
+	index_name  string // '' if the template does not ask for it: `item in items`, `(_, item) in items`
+	item_name   string // '' for `_`
 	source_expr string
 	key_expr    string
 }
@@ -72,6 +74,7 @@ pub:
 pub struct Node {
 pub mut:
 	kind           NodeKind
+	pos            int            // where it starts in the template
 	tag            string         // element/component tag name
 	text           string         // for .text and .comment nodes
 	expr           string         // for .interpolation nodes
@@ -112,6 +115,16 @@ pub fn (n Node) prop(name string) !Prop {
 
 // A parsed template: a single root node.
 pub struct Tree {
+pub:
+	src string // the template, as Node.pos counts it
 pub mut:
 	root Node
+}
+
+// at is a position in the template (Node.pos) for a message: `line 3, col 5`.
+pub fn (t Tree) at(pos int) string {
+	before := t.src[..pos]
+	line := before.count('\n') + 1
+	col := before.len - before.last_index_u8(`\n`)
+	return 'line ${line}, col ${col}'
 }

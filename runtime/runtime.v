@@ -34,7 +34,7 @@ pub enum SlotKind {
 	event   // a DOM event runs a handler (`name` = event, e.g. 'click')
 	bind    // two-way: value follows an expression AND writes back on input
 	cond    // @if: an anchor; the branch of the chain that holds renders before it
-	list    // @for: an anchor; a keyed list of rows (roadmap 5)
+	list    // @for: an anchor; its rows, one per item, render before it (list.v)
 	toggle  // class:name: class `name` is on while the expression is true
 	classes // :class: the classes the expression names, beside the static ones
 }
@@ -95,13 +95,6 @@ fn class_diff(old string, new string, owned string) ([]string, []string) {
 	return o.filter(it !in n && it !in keep), n.filter(it !in o)
 }
 
-// list_anchor_text is what a @for anchor comment reads while the runtime cannot
-// render its rows yet (roadmap item 5): the live item count, so the binding is
-// observable on both backends (`<!--@for 3-->`) and never touches an element.
-fn list_anchor_text(n int) string {
-	return '@for ${n}'
-}
-
 // to_str renders any bound value to text. Codegen wraps every text/attr/value
 // expression in this, so it is a no-op on strings and correct for the scalar
 // types bindings use (int/f64/bool). NOTE: a non-scalar operand (a struct/map)
@@ -110,5 +103,9 @@ fn list_anchor_text(n int) string {
 // formatted in the component before binding (a future codegen type-check could
 // enforce this).
 pub fn to_str[T](v T) string {
-	return '${v}'
+	$if T is string {
+		return v
+	} $else {
+		return '${v}'
+	}
 }

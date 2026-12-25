@@ -148,7 +148,8 @@ fn idents_of(exprs []string) []string {
 // first appearance — the identifiers the component must resolve (signals,
 // fields, methods) or the template must bind (@for loop variables). Member
 // tails (`.x`), literals, V keywords and builtin type names are excluded (but
-// `type`, and `it` outside filter/map/…, are references);
+// `type` is a reference), and so are the names V gives an element inside
+// filter/map/… (`it`) and sort/sorted (`a`, `b`);
 // identifiers inside `${}` string interpolations are included.
 //   'count'                -> ['count']
 //   'a + b * 2'            -> ['a', 'b']
@@ -162,8 +163,8 @@ pub fn free_idents(expr string) []string {
 	for i, t in toks {
 		// `type` and `it` are names V reserves but can't read as syntax here:
 		// references (a component may have a field called `type`)
-		is_ref := t.kind == .ident || (t.kind == .keyword && t.text in ['type', 'it']
-			&& !soft_keyword_is_syntax(toks, i))
+		is_ref := (t.kind == .ident || (t.kind == .keyword && t.text in ['type', 'it']))
+			&& !is_element(toks, i)
 		if is_ref && t.text !in out {
 			out << t.text
 		}

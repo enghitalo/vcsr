@@ -187,8 +187,19 @@ fn test_parses_for_directive_with_key() {
 	tree := parse('<li @for="item in items" :key="item.id">{{ item.text }}</li>')
 	each := tree.root.each or { panic('expected an @for') }
 	assert each.item_name == 'item'
+	assert each.index_name == ''
 	assert each.source_expr == 'items'
 	assert each.key_expr == 'item.id'
+}
+
+// the index comes first, as in V's own `for`
+fn test_for_with_the_index() {
+	for src in ['(i, item) in open(items)', ' ( i,item )  in\topen(items) '] {
+		tree := parse('<li @for="${src}" :key="i">{{ i }}</li>')
+		each := tree.root.each or { panic('expected an @for') }
+		assert each.index_name == 'i' && each.item_name == 'item'
+		assert each.source_expr == 'open(items)' && each.key_expr == 'i'
+	}
 }
 
 fn test_for_without_key() {
@@ -326,7 +337,13 @@ fn test_handler_and_directive_values_are_required() {
 	expect_error('<button @click>x</button>', '@click', 'handler')
 	expect_error('<p @if="">x</p>', '@if')
 	expect_error('<p class:="on">x</p>', 'class:')
-	expect_error('<li @for="(i, x) in xs">x</li>', '@for')
+	expect_error('<li @for="x in xs" :key="">x</li>', ':key')
+}
+
+fn test_a_key_goes_with_a_for_and_a_for_is_alone() {
+	expect_error('<ul>\n<li :key="x.id">x</li></ul>', ':key', '<li>', 'line 2, col 5', 'needs a @for')
+	expect_error('<ul><Row :key="x.id"/></ul>', ':key', '<Row>', 'needs a @for')
+	expect_error('<ul><li @for="x in xs" @for="y in ys">x</li></ul>', 'two @for')
 }
 
 // --- review of #15: regressions (#18 #19 #26 #27) ----------------------------
@@ -371,7 +388,9 @@ fn test_for_source_expression_is_kept_as_written() {
 		panic('no @for')
 	}
 	assert t.item_name == 'w' && t.source_expr == "['a  b',\t'c']"
-	for bad in ['w in', 'in xs', 'w xs', '1w in xs', 'w inxs'] {
+	for bad in ['w in', 'in xs', 'w xs', '1w in xs', 'w inxs', 'i, w in xs', '(w) in xs',
+		'(i, w, x) in xs', '(i w) in xs', '(i, 1w) in xs', '(i, ) in xs', '(i, w in xs', '(i, w)inxs',
+		'(i, w) of xs', '(i, w) in'] {
 		expect_error('<li @for="${bad}">x</li>', '@for')
 	}
 }
