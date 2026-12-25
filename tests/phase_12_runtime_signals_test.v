@@ -373,12 +373,18 @@ struct Cart {
 mut:
 	items &vcsr.Signal[[]string] = unsafe { nil }
 	n     &vcsr.Signal[int]      = unsafe { nil }
-	total int
+	total &vcsr.Signal[int]      = unsafe { nil }
+	label string
+}
+
+fn cart_label(ctx voidptr) {
+	mut c := unsafe { &Cart(ctx) }
+	c.label = 'sum ${c.total.get()}'
 }
 
 fn cart_total(ctx voidptr) {
 	mut c := unsafe { &Cart(ctx) }
-	c.total = c.items.get().len * 10 + c.n.get()
+	c.total.set(c.items.get().len * 10 + c.n.get())
 }
 
 // on an empty list this writes 0 again and again: it never settles
@@ -396,20 +402,23 @@ fn cart_refill(ctx voidptr) {
 	}
 }
 
-// only the effect that keeps triggering is stopped. One that reads what it
-// writes ran as often, and still gets its last run
+// only the effect that closes the loop is stopped (cart_clamp). The ones that
+// read what it writes ran as often, and still get their last run, also when one
+// of them triggers an older one
 fn test_an_effect_beside_a_loop_is_not_stopped() {
 	mut c := &Cart{
 		items: signal(['a'])
 		n:     signal(0)
+		total: signal(0)
 	}
+	effect_ctx(cart_label, voidptr(c))
 	effect_ctx(cart_total, voidptr(c))
 	effect_ctx(cart_clamp, voidptr(c))
 	effect_ctx(cart_refill, voidptr(c))
-	assert c.total == 10
+	assert c.label == 'sum 10'
 	c.items.set([]string{})
 	assert c.items.peek() == ['z']
-	assert c.total == 10
+	assert c.label == 'sum 10'
 }
 
 fn counts_down(ctx voidptr) {

@@ -762,3 +762,69 @@ fn test_a_condition_runs_before_the_row_it_guards() {
 	g.items.set(['b'])
 	assert dom.html() == '<section><p>b</p><!----></section>'
 }
+
+// --- a loop through rows ------------------------------------------------------------
+
+// Spin is <p><b @if="n % 2 == 0">{{ consume }}<i>{{ raise }}</i></b><u @else>(same)</u></p>,
+// whose methods write while they render
+@[heap]
+struct Spin {
+mut:
+	n    &vcsr.Signal[int]  = unsafe { nil }
+	flag &vcsr.Signal[bool] = unsafe { nil }
+}
+
+const spin_tpl = Template{
+	html:  '<p><!----></p>'
+	slots: [SlotDesc{ kind: .cond, path: [], anchor: 0 }]
+}
+
+const spin_row_tpl = Template{
+	html:  '<b><s></s><i></i></b>'
+	slots: [SlotDesc{ kind: .text, path: [0] }, SlotDesc{ kind: .text, path: [1] }]
+}
+
+fn spin_pick(ctx voidptr) int {
+	mut s := unsafe { &Spin(ctx) }
+	return s.n.get() % 2
+}
+
+fn spin_consume(ctx voidptr) string {
+	mut s := unsafe { &Spin(ctx) }
+	if s.flag.get() {
+		s.flag.set(false)
+		s.n.set(s.n.peek() + 1)
+	}
+	return 'c'
+}
+
+fn spin_raise(ctx voidptr) string {
+	mut s := unsafe { &Spin(ctx) }
+	s.flag.set(true)
+	return 'r'
+}
+
+fn spin_build(ctx voidptr, _ int) View {
+	mut ins := spin_row_tpl.instance()
+	bind_text_ctx(mut ins, 0, ctx, spin_consume)
+	bind_text_ctx(mut ins, 1, ctx, spin_raise)
+	return ins.view()
+}
+
+// each turn builds the row again, so the effect that closes the loop is a new one
+// every time: the flush stops all the same, and later writes work
+fn test_a_loop_that_rebuilds_its_row_is_stopped() {
+	mut s := &Spin{
+		n:    signal(0)
+		flag: signal(false)
+	}
+	base := runtime.live_handles()
+	mut ins := spin_tpl.instance()
+	bind_if_ctx(mut ins, 0, voidptr(s), spin_pick, spin_build)
+	mut dom := ins.view()
+	assert s.n.peek() > 1000
+	assert dom.html() == '<p><b><s>c</s><i>r</i></b><!----></p>'
+	dom.dispose()
+	assert runtime.live_handles() == base
+	assert s.n.subscriber_count() == 0 && s.flag.subscriber_count() == 0
+}

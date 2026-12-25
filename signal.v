@@ -60,13 +60,25 @@ mut:
 	box      &ClosureBox = unsafe { nil } // set only by the closure-API conveniences
 	cleanups []Cleanup // detach records for the signals subscribed on the last run
 	disposed bool
-	loops    int // runs in the current flush that triggered itself or an older effect
+	stopped  bool // it never settles: the current flush runs it no more
 }
 
-// max_loops is how many runs of one effect may trigger that effect again, or an
-// older one, before a flush stops running it. Effects that never settle always
-// go through such a run; an effect that only reads what they write does not.
-const max_loops = 1000
+// Loop counts the times effect `order` sent a flush back: its run triggered that
+// effect again, or an older one. Effects that never settle keep doing that.
+struct Loop {
+	order u64
+mut:
+	turns int
+}
+
+// max_turns is how many turns of one loop a flush runs before it stops the effect
+// that closes it.
+const max_turns = 1000
+
+// max_turns_back bounds a whole flush, for a loop closed by a new effect each time
+// (one of a row that every turn builds again). It is far above what one write to
+// a long list needs.
+const max_turns_back = 100_000
 
 // view_order is added to the order of the effects that patch the page, so they
 // run after the ones that only compute state.
@@ -77,6 +89,7 @@ __global (
 	vcsr_effect_stack []&Effect
 	vcsr_queue        []&Effect // triggered effects, by order; those before vcsr_queue_head have run
 	vcsr_queue_head   int
+	vcsr_loops        []Loop // the loops of the current flush, the newest closing effect first
 	vcsr_flushing     bool // effects are running: a write only queues what it triggers
 	vcsr_untracked    int // >0 inside untrack_begin()/untrack_end(): reads do not subscribe
 )
@@ -315,25 +328,51 @@ fn flush() {
 		return
 	}
 	vcsr_flushing = true
+	mut turns_back := 0
 	for vcsr_queue_head < vcsr_queue.len {
 		mut e := vcsr_queue[vcsr_queue_head]
 		vcsr_queue_head++
-		if e.loops == max_loops {
-			eprintln('vcsr: an effect triggered itself ${max_loops} times for one write and stops here (does it set a signal it reads?)')
+		if e.stopped {
 			continue
 		}
 		run_tracked(mut e)
 		// everything older had run, so what waits before `e` now, `e` triggered
-		if vcsr_queue_head < vcsr_queue.len && vcsr_queue[vcsr_queue_head].order <= e.order {
-			e.loops++
+		if vcsr_queue_head == vcsr_queue.len || vcsr_queue[vcsr_queue_head].order > e.order {
+			continue
+		}
+		if count_turn(e.order) == max_turns {
+			e.stopped = true
+			eprintln('vcsr: an effect triggered itself ${max_turns} times for one write and stops here (does it set a signal it reads?)')
+		}
+		turns_back++
+		if turns_back == max_turns_back {
+			eprintln('vcsr: the effects of one write never settle and stop here (does a binding set a signal its @if reads?)')
+			break
 		}
 	}
 	for mut e in vcsr_queue {
-		e.loops = 0
+		e.stopped = false
 	}
+	vcsr_loops.clear()
 	vcsr_queue.clear()
 	vcsr_queue_head = 0
 	vcsr_flushing = false
+}
+
+// count_turn counts one more turn of the loop effect `order` closes, and says how
+// many it has had. The counts of older effects start again: they ran inside this
+// loop, so they are not what keeps it going.
+fn count_turn(order u64) int {
+	for vcsr_loops.len > 0 && vcsr_loops.last().order < order {
+		vcsr_loops.pop()
+	}
+	if vcsr_loops.len == 0 || vcsr_loops.last().order != order {
+		vcsr_loops << Loop{
+			order: order
+		}
+	}
+	vcsr_loops[vcsr_loops.len - 1].turns++
+	return vcsr_loops.last().turns
 }
 
 // yield_to_older is for an effect that lets handlers run in the middle of its
