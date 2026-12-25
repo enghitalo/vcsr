@@ -1,0 +1,129 @@
+type .count 12.50
+press .count Tab
+type .count -12
+press .count Enter
+type .count-number 2.50
+press .count-number Tab
+type .count-number -7.
+press .count-number 5
+press .count-number Tab
+type .count-area 3.75
+press .count-area Backspace
+press .count-area Tab
+type .count-shown 8.9
+press .count-shown Tab
+input .count-range 64
+type .count 3000000000
+press .count Tab
+type .count-number -99999999999
+press .count-number Tab
+type .count 5x
+press .count Tab
+type .count abc
+press .count Tab
+press .count ctrl+a
+press .count Delete
+press .count Tab
+type .halved 19
+press .halved Tab
+click .clear
+type .price 12.5
+press .price 0
+press .price Tab
+type .price-number .5
+type .price-number 1e3
+press .price-number Tab
+type .price-area 7.25
+press .price-area Backspace
+press .price-area Backspace
+press .price-area Tab
+type .price 1e400
+press .price Tab
+type .price -0.10
+press .price Tab
+click .clear
+type .ratio 0.1
+press .ratio Tab
+type .ratio-number 0.30
+press .ratio-number Tab
+type .ratio 1e39
+press .ratio Tab
+click .clear
+type .small 300
+press .small Tab
+type .small-number -1
+press .small-number Tab
+type .big 2500000.50
+press .big Tab
+click .clear
+input .rate 2
+input .rate 1
+click .rate-2
+click .rate-1
+input .rate 1.5
+input .guests 2
+input .guests
+input .guests 1
+input .place On the terrace
+input .place-name inside
+click .out
+click .in
+type .place-text terrace
+press .place-text Tab
+type .place-text nowhere
+press .place-text Tab
+type .yes true
+press .yes Tab
+type .yes tru
+press .yes Tab
+type .word a b
+press .word Backspace
+press .word Tab
+type .code x1
+press .code y
+input .date 2026-02-28
+input .month 2026-12
+input .week 2026-W53
+input .time 23:59
+input .datetime-local 2026-02-28T08:00
+input .date
+click .done
+click .done
+click .urgent
+click .urgent
+click .low
+click .high
+click .high
+click li:nth-child(2)>.high
+click li:nth-child(2)>.done
+press .done Space
+click .refused
+click .undone
+click .own
+click .refused
+click .undone
+click .own
+press .own Space
+type .taken 41.0
+press .taken Enter
+click .stays-on
+click .stays-on
+type .price-text 7.50
+type .guests-text 9
+press .never-empty ctrl+a
+press .never-empty Delete
+type .price-text 7.50
+press .price-text Enter
+press .price-text d
+click .own-bound
+click .own-bound
+input .count-range 64
+press .count-range m
+press .count-range m
+input .word 2.5
+type .both 2.5
+press .both Tab
+type .count 0x10
+press .count Tab
+click .flag
+input .word abc

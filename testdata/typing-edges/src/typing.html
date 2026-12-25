@@ -1,0 +1,49 @@
+<!-- What a field shows while someone is typing in it or clicking it (roadmap 6). Both checks
+     do the steps of ../steps.txt here and compare what the page shows with ../renders.txt. -->
+<main>
+  <!-- one number in every kind of field. Typing in one changes the others -->
+  <p @input="say(count.str())"><input class="count" @bind="count"><input class="count-number" type="number" @bind="count"><textarea class="count-area" @bind="count"></textarea><input class="count-shown" :value="count" @input="count.set($event.value.int())"><input class="count-range" type="range" :max="most" @bind="count" @keydown.m="most.set(150 - most)"></p>
+  <input class="halved" type="number" :value="count" @input="halve($event.value)">
+  <!-- what a key writes is shown as the signal has it, also where it was typed -->
+  <input class="taken" type="number" :value="count" @input="say($event.value)" @keydown.enter="count.set($event.value.int())">
+  <p @input="say(price.str())"><input class="price" @bind="price"><input class="price-number" type="number" step="any" @bind="price"><input class="price-text" type="number" step="any" :value="price.str()" :max="price * 2" @input="price.set($event.value.f64())" @keydown.enter="price.set(price)" @keydown.d.prevent="price.set(price * 2)"><textarea class="price-area" @bind="price"></textarea></p>
+  <p @input="say(ratio.str())"><input class="ratio" @bind="ratio"><input class="ratio-number" type="number" step="any" @bind="ratio"></p>
+  <p @input="say(small.str())"><input class="small" @bind="small"><input class="small-number" type="number" @bind="small"></p>
+  <input class="big" type="number" @bind="big">
+  <!-- of two bindings, the @bind is what a text is corrected to -->
+  <input class="both" :value="word" @bind="count">
+
+  <!-- a choice of numbers: an option says 2, and the signal holds 2.0 -->
+  <select class="rate" @bind="rate"><option>1</option><option>1.5</option><option>2</option></select>
+  <label><input class="rate-1" type="radio" value="1" @bind="rate">1</label><label><input class="rate-2" type="radio" value="2" @bind="rate">2</label>
+  <select class="guests" @bind="guests"><option value="">{{ word }}</option><option>1</option><option>2</option><option value="2">two</option></select><input class="guests-text" @bind="guests">
+
+  <!-- an enum with a text of its own for each value -->
+  <select class="place" @bind="place"><option @for="p in places" :value="p">{{ p }}</option></select>
+  <select class="place-name" @bind="place"><option value="inside">In</option><option value="terrace">Out</option></select>
+  <label @for="p in places"><input type="radio" :class="if p == .inside { 'in' } else { 'out' }" name="place" :value="p" @bind="place">{{ p }}</label>
+  <input class="place-text" @bind="place">
+
+  <!-- a bool as a text, and a text -->
+  <input class="yes" @bind="yes"><input class="word" @bind="word" @input="say(word)">
+  <input class="code" :value="code" @input="code.set($event.value.to_upper())"><input class="never-empty" :value="code" @input="code.set(if $event.value == '' { 'none' } else { $event.value })">
+
+  <!-- dates and times: nothing, while a part is missing -->
+  <label @for="m in moments"><input :type="m.kind" :class="m.kind" @bind="m.at">{{ m.at.get() }}</label>
+  <label @for="m in moments"><input :type="m.kind" :class="m.kind + '-saved'" :value="m.at.get()" @change="m.at.set($event.value)">{{ m.at.get() }}</label>
+  <label @for="m in moments" @change="m.at.set($event.value)"><input :type="m.kind" :class="m.kind + '-around'" :value="m.at.get()">{{ m.at.get() }}</label>
+  <input class="no-day" type="date" :value="no_day" @input="only_clear($event.value)">
+
+  <!-- boxes in rows that a click writes again -->
+  <ul><li @for="task in tasks" :key="task.id" @click="opened(task.id)">
+    <input class="done" type="checkbox" @bind="task.done"><input class="urgent" type="checkbox" :checked="task.urgent" @change="set_urgent(task.id, $event.checked)">
+    <input class="low" type="radio" :name="task.id" value="low" @bind="task.level"><input class="high" type="radio" :name="task.id" value="high" @bind="task.level">
+    {{ task.id }}: seen {{ task.seen }}, {{ if task.done.get() { 'done' } else { 'to do' } }}, {{ if task.urgent { 'urgent' } else { 'can wait' } }}, {{ task.level.get() }}</li></ul>
+
+  <!-- boxes whose click is refused, or does it all -->
+  <input class="refused" type="checkbox" :checked="yes" :indeterminate="!yes" @click="refuse"><input class="undone" type="checkbox" @bind="yes" @change="yes.set(false)"><input class="stays-on" type="checkbox" value="true" @bind="yes" @input="yes.set(true)">
+  <input class="own" type="checkbox" :checked="yes" @click.prevent="yes.set(!yes)"><input class="own-bound" type="checkbox" @bind="yes" @click.prevent="yes.set(!yes)">
+
+  <input class="flag" type="checkbox" @bind="flag"><b :hidden="!flag" class:on="flag">{{ if flag { 'up' } else { 'down' } }}</b>
+  <button class="turn" @click="yes.set(!yes)">turn</button><button class="clear" @click="log.set('')">clear</button><p>{{ count }}|{{ price }}|{{ ratio }}|{{ small }}|{{ big }}|{{ rate }}|{{ guests }}|{{ place }}|{{ yes }}|{{ word }}</p><p>{{ log }}</p>
+</main>

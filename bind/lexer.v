@@ -10,7 +10,7 @@ module bind
 // type names, so none of those are mistaken for references to the component.
 
 pub enum TokenKind {
-	ident    // a free identifier: `count`, `user` in `user.name`
+	ident    // a free identifier: `count`, `user` in `user.name`, `$event`
 	member   // an identifier right after `.`: `name` in `user.name`
 	keyword  // a V keyword or builtin type: `in`, `if`, `none`, `int`, `it`
 	number   // a numeric literal
@@ -191,11 +191,23 @@ fn lex_into(s string, from int, to int, mut out []Token) {
 				TokenKind.ident
 			}
 			out << tok(kind, name)
+		} else if is_event_at(s, i, to) {
+			out << tok(.ident, event_name)
+			i += event_name.len
 		} else {
 			out << tok(.punct, s[i..i + 1])
 			i++
 		}
 	}
+}
+
+// event_name is what the handler of an event calls it: `@input="typed($event.value)"`.
+// It is an identifier of vcsr's; any other `$name` is V's compile-time syntax.
+pub const event_name = '$event'
+
+fn is_event_at(s string, i int, to int) bool {
+	end := i + event_name.len
+	return end <= to && s[i..end] == event_name && (end == to || !is_ident_part(s[end]))
 }
 
 // lex_string emits a quoted string starting at `i` (the quote): its literal

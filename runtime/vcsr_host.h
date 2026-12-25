@@ -21,16 +21,31 @@ VCSR_IMPORT(host_anchor_text)       int  host_anchor_text(int node, int k);
 // sets its data
 VCSR_IMPORT(host_set_text)    void host_set_text(int node, const unsigned char* ptr, int len);
 VCSR_IMPORT(host_set_attr)    void host_set_attr(int node, const unsigned char* np, int nl, const unsigned char* vp, int vl);
-VCSR_IMPORT(host_set_value)   void host_set_value(int node, const unsigned char* ptr, int len);
+// a boolean attribute: there or not
+VCSR_IMPORT(host_set_flag)    void host_set_flag(int node, const unsigned char* np, int nl, int on);
+// what a form field holds (see bind_value_ctx): a text, and another one that says the same
+// (the name of an enum's value, if its text is something else), or an empty one. `how` is
+// bits: 1 a @bind gives it, 2 it is a number, 4 the user is typing it, 8 it is what the
+// binding gave last (see give_value)
+VCSR_IMPORT(host_set_value)   void host_set_value(int node, const unsigned char* ptr, int len, const unsigned char* np, int nl, int how);
+// the text in a field while handlers run for what the user types in it, written where
+// vcsr_input_ptr says, returning the length; -1 for any other node or time
+VCSR_IMPORT(host_typed)       int  host_typed(int node);
 // classList.toggle(name, on): class:name bindings and :class
 VCSR_IMPORT(host_toggle_class) void host_toggle_class(int node, const unsigned char* np, int nl, int on);
 // a component's scoped stylesheet: a <style> in <head>, added once
 VCSR_IMPORT(host_add_style)   void host_add_style(const unsigned char* css, int len);
 
 // events: register a listener (its id and generation, see runtime/bind.v); the
-// host calls vcsr_dispatch / vcsr_dispatch_input back with them
-VCSR_IMPORT(host_on)       void host_on(int node, const unsigned char* ev, int el, int id, int gen);
+// host calls vcsr_dispatch / vcsr_dispatch_input back with them. `mods` are the event's
+// modifiers with a space between them, `keys` the keys it is for, one per line
+VCSR_IMPORT(host_on)       void host_on(int node, const unsigned char* ev, int el, const unsigned char* mods, int ml, const unsigned char* keys, int kl, int id, int gen);
 VCSR_IMPORT(host_on_input) void host_on_input(int node, int id, int gen);
+// the event whose handler is running: its name (0), the value of the field it fired on
+// (1) or its key (2), written where vcsr_input_ptr says, returning the length; and as
+// bits, whether that field is on (1) and the keys held (2 ctrl, 4 shift, 8 alt, 16 meta)
+VCSR_IMPORT(host_event_text)  int host_event_text(int what);
+VCSR_IMPORT(host_event_flags) int host_event_flags(void);
 
 // rows: insert (or move) a node right before an anchor, in the anchor's parent;
 // take a node out of its parent

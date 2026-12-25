@@ -1,0 +1,56 @@
+<!-- What a control does by itself (roadmap 6). Both checks do the steps of ../steps.txt here
+     and compare what the page shows with ../renders.txt. -->
+<main>
+  <!-- the mouse goes down, which moves the focus, and up, and then it was a click -->
+  <div @pointerdown="say('pointerdown')" @mousedown="say('mousedown')" @focusin="say('focusin')" @focusout="say('focusout')" @pointerup="say('pointerup')" @mouseup="say('mouseup')" @click="say('click')">
+    <button class="plain">b</button>
+    <button class="no-pointer" @pointerdown.prevent>b</button>
+    <button class="no-mouse" @mousedown.prevent>b</button>
+    <button class="off" disabled>it is disabled <i class="in-off" @mousedown="say('i')" @click="say('i')">i</i></button>
+    <b class="bold">b</b>
+  </div>
+
+  <!-- what is in a fieldset that is disabled: only its controls are, and not those of its first legend -->
+  <fieldset disabled @click="say('set')">
+    <legend><input class="legend" type="checkbox"></legend><legend><input class="legend-2" type="checkbox"></legend>
+    <p class="p" @click="say('p')">p</p><a class="a" href="#gone" @click.prevent="say('a')">a</a><input class="box" type="checkbox">
+  </fieldset>
+
+  <!-- the space bar clicks when it comes up -->
+  <p @click="say('click')"><button class="key">b</button><button class="key-down" @keydown.space.prevent>b</button><button class="key-up" @keyup.space.prevent>b</button><button class="key-press" @keypress.prevent>b</button><input class="radio" type="radio" checked></p>
+
+  <!-- a click on a label is one on what it is for -->
+  <p @click="say('click ' + $event.value)" @focusin="say('focusin')" @focusout="say('focusout')">
+    <label class="for-button">a button is in here <button value="button">b</button></label>
+    <label class="for-text">a text is in here <input type="hidden" value="hidden"><input class="text"></label>
+    <label class="for-off">a box is in here <input type="checkbox" disabled></label>
+    <label class="for-none" for="none">no box is for this one <input type="checkbox"></label>
+    <label>a <a class="in-label" href="#gone" @click.prevent>link</a> <input type="checkbox"></label>
+  </p>
+  <details @toggle="say('toggle')"><summary class="more">1</summary><summary class="second" tabindex="0">2</summary></details>
+
+  <!-- a form, and what belongs to it from outside -->
+  <form id="far" @submit.prevent="say('sent')" @reset="say('reset')"><input class="word" value="first"><input class="check" type="checkbox" checked><select class="choice"><option>a</option><option selected>b</option></select><textarea class="long">text</textarea><input class="bound" @bind="code"></form>
+  <input class="outside" form="far"><button class="send" form="far">send</button><button class="reset" type="reset" form="far">reset</button>
+  <form @reset.prevent="say('kept')"><input class="kept"><button class="no-reset" type="reset">reset</button></form>
+  <form @submit.prevent="say('odd')"><button class="odd-type" type="none">send</button></form>
+  <form @submit.prevent="say('never')"><input class="lone-box" type="checkbox"></form>
+
+  <!-- what a field takes -->
+  <input class="three" maxlength="3"><input class="two" type="number" maxlength="2"><textarea class="three-rows" maxlength="3"></textarea><input class="odd" type="colour"><input class="no-range" type="range" max="-1"><input class="fixed" value="fixed" readonly>
+  <p @input="say($event.value)"><input class="ink" type="color"><input class="mail" type="email"><input class="site" type="url"><input class="day" type="date"><input class="at" type="datetime-local"><input class="clock" type="time"><input class="week" type="week"></p>
+
+  <!-- where the Tab key goes: the texts are what $event.value says there -->
+  <p @focusin="say($event.value + '.')"><input class="t1" value="1"><input value="no" tabindex="-1"><input value="no" disabled><input type="hidden" value="no"><a>no</a><button class="t2" value="2">b</button><input class="t3" value="3"><input type="radio" name="t" value="no"><input class="t4" type="radio" name="t" value="4" checked><textarea class="t5">5</textarea><select class="t6"><option>6</option></select><a class="t7" href="#gone">7</a><input class="t8" type="radio" name="u" value="8"><input class="t9" type="radio" name="u" value="9"><input class="t10" type="checkbox" value="10"><input type="radio" name="w" value="no" checked disabled><input class="t11" type="radio" name="w" value="11"><input class="t12" type="radio" name="w" value="12"><input class="t13" value="13"></p>
+
+  <!-- a group of radio buttons, chosen from outside it -->
+  <p @focusin="say($event.value + '.')" @keydown.x="pick.set('9')"><input class="r1" value="1"><input class="r8" type="radio" name="v" value="8" :checked="pick == '8'"><input class="r9" type="radio" name="v" value="9" :checked="pick == '9'"><input class="r2" value="2"></p><button class="pick-8" @click="pick.set('8')">8</button><button class="pick-none" @click="pick.set('')">none</button>
+
+  <!-- a field that is disabled while it has the focus -->
+  <input class="going" :disabled="busy" @keydown.enter="busy.set(true)" @change="say('change ' + $event.value)" @blur="say('blur')"><button class="free" @click="busy.set(false)">free</button>
+
+  <!-- $event says what is there when it is asked, of the field or the button that it is in -->
+  <p @input="say($event.value)" @click="say($event.value)"><input class="caps" :value="code" @input="code.set($event.value.to_upper())"><button value="seven"><b class="in-button">7</b></button></p>
+
+  <button class="clear" @click="log.set('')">clear</button><p>{{ log }}</p>
+</main>

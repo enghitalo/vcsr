@@ -71,6 +71,9 @@ fn test_two_way_binding_to_a_signal_of_the_item() {
 	dom.input('.notes input:nth-child(2)', 'typed')
 	assert l.notes.get()[1].text.get() == 'typed'
 	assert dom.text('.notes') == 'n1typed'
+	// where only V knows the type of the item, and so that of the signal
+	dom.input('.posts article:nth-child(2) .stars', '4')
+	assert l.posts.get()[1].stars.get() == 4
 }
 
 fn test_the_same_lists_hold_the_same_handles() {

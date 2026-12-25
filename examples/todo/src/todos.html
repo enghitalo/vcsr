@@ -1,9 +1,9 @@
 <section class="todos">
   <h2>Todos <small class="left">{{ left }} left</small></h2>
-  <div class="new">
+  <form class="new" @submit.prevent="add">
     <input class="draft" @bind="draft" placeholder="What needs doing?">
-    <button class="add" @click="add">Add</button>
-  </div>
+    <button class="add">Add</button>
+  </form>
   <div class="bar">
     <button @for="name in tabs" class="tab" class:on="name == tab" @click="tab.set(name)">{{ name }}</button>
     <button class="sort" @click="sort">Sort A–Z</button>

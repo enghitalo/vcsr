@@ -24,22 +24,25 @@ function nthComment(el, k) {
   throw new Error(`vcsr: anchor ${k} not found in <${el.localName}>`);
 }
 
-// The value a two-way binding gave each <select>. A select can only hold the
-// value of an option it has, so when a row inside it comes or goes it is given
-// its value again (and shows nothing while no option has it).
-const chosen = new WeakMap();
-function reselect(parent) {
-  const s = parent.closest('select');
-  if (s && chosen.has(s)) s.value = chosen.get(s);
-}
+// The boolean attributes that only say how an element starts: what it is now is a
+// property.
+const LIVE_FLAGS = new Set(['checked', 'selected', 'muted', 'indeterminate']);
+// The types of a field that is filled in a part at a time.
+const MOMENTS = new Set(['date', 'month', 'week', 'time', 'datetime-local']);
+// What a form field can hold depends on these attributes of its own.
+const LIMITS = new Set(['type', 'min', 'max', 'step']);
+// What `$event.value` is read from (an <li> has a `value` too, and it is a number).
+const WITH_VALUE = 'input, select, textarea, button, option';
 
-// node handles the modules on this page hold right now (see stats)
-let live = 0;
+// node handles the modules on this page hold right now, and the most they ever held
+// (see stats)
+let live = 0, most = 0;
 
 // stats reports what the host is holding for the wasm side, so a check can tell
-// that a view that went away gave back every handle it took:
+// that a view that went away gave back every handle it took, and that they are used
+// again:
 //   (await import('./vcsr_host.js')).stats().handles
-export function stats() { return { handles: live }; }
+export function stats() { return { handles: live, table: most }; }
 
 export async function boot(wasmUrl = './core.wasm') {
   let exp = null;
@@ -53,11 +56,109 @@ export async function boot(wasmUrl = './core.wasm') {
   const ref = (o) => {
     live++;
     if (free.length) { const h = free.pop(); H[h] = o; return h; }
+    most++;
     H.push(o); return H.length - 1;
   };
   const unref = (h) => {
     if (H[h] == null) throw new Error(`vcsr: node handle ${h} given back twice`);
     H[h] = null; free.push(h); live--;
+  };
+
+  // the event whose handler is running, which is what `$event` reads; and, even if other
+  // events fire meanwhile, the field the user is typing in and what they clicked
+  let now = null, typing = null, clicked = null;
+  const during = (e, call) => {
+    const outer = [now, typing, clicked];
+    now = e;
+    // (a field with parts says `change` after each of them too)
+    if (e.type === 'input' || (e.type === 'change' && MOMENTS.has(e.target.type))) typing = e.target;
+    if (e.type === 'click') clicked = e.target;
+    try { call(); } finally { [now, typing, clicked] = outer; }
+  };
+  // a text for the module: written where it says, for it to copy
+  const send = (s) => {
+    const b = te.encode(s), p = inputPtr(b.length);
+    new Uint8Array(mem().buffer).set(b, p);
+    return [p, b.length];
+  };
+
+  // What the bindings gave each form field: `value` by :value, and `bind` by @bind. A
+  // <select> can only hold the value of an option it has, a radio button is on while the
+  // value is its own, and a range stays between its min and max: when one of those changes,
+  // the field is given its value again (a <select> shows nothing while no option has it).
+  const given = new WeakMap();
+  const isBox = (n) => n.type === 'checkbox' || n.type === 'radio';
+  // whether what a field or an option holds stands for `v`: a number has several texts
+  const says = (n, v) => n.value === v.text || (v.name !== '' && n.value === v.name)
+    || ((v.number || n.type === 'number') && Number(n.value) === Number(v.text));
+  const put = (n, v) => {
+    if (n.localName === 'select') {
+      // of two options that say it, the one that is chosen
+      if (n.selectedIndex < 0 || !says(n, v)) n.selectedIndex = [...n.options].findIndex((o) => says(o, v));
+      return;
+    }
+    // the text cursor keeps what it has after it
+    const rest = n === typing && n.selectionEnd != null ? n.value.length - n.selectionEnd : -1;
+    n.value = v.text;
+    if (rest < 0) return;
+    const at = Math.max(0, n.value.length - rest);
+    n.setSelectionRange(at, at);
+  };
+  const show = (n) => {
+    const { value, bind } = given.get(n);
+    if (value && isBox(n)) n.value = value.text;   // only the name of a choice
+    else if (value) put(n, value);
+    if (bind && isBox(n)) n.checked = n.type === 'checkbox' ? bind.text === 'true' : says(n, bind);
+    else if (bind) put(n, bind);
+  };
+
+  // The fields that the user has typed in and not left yet, whose signal has what they
+  // typed: the text stays as they typed it (`1.`, `2.50`, half a date). When they are done
+  // with it, one that says something else than the signal (`2.5` to an int) is corrected: on
+  // `change`, or on `blur` for a date, which says `change` after each part.
+  const kept = new WeakSet();
+  const keep = (n) => {
+    if (kept.has(n)) return;
+    kept.add(n);
+    const done = () => {
+      const { value, bind } = given.get(n);
+      if (!says(n, bind ?? value)) show(n);
+    };
+    const change = () => { if (!MOMENTS.has(n.type)) done(); };
+    n.addEventListener('change', change);
+    n.addEventListener('blur', () => {
+      kept.delete(n);
+      n.removeEventListener('change', change);
+      if (MOMENTS.has(n.type)) done();
+    }, { once: true });
+  };
+  const showAgain = (n) => { if (given.has(n) && !(kept.has(n) && n.type !== 'range')) show(n); };
+
+  // When the options of a <select> change, it is given its value again: once, after all of
+  // them did (a list of thousands would take seconds otherwise).
+  const changed = new Set();
+  const optionsChanged = (select) => {
+    if (!given.has(select)) return;
+    if (changed.size === 0) queueMicrotask(() => { changed.forEach(show); changed.clear(); });
+    changed.add(select);
+  };
+
+  // The browser turns a box before the `click` handlers run, and says so with `input` after
+  // them. In between, the signal still has the value from before, and giving the box that one
+  // again would undo the click: it waits. When the click is over, a box that was written to
+  // meanwhile shows what it was given last, also if a handler prevented the click (the
+  // browser puts the box back then, and the others of its group, whatever was written).
+  const late = new Set();
+  const waits = (n) => {
+    if (!isBox(n) || clicked === null || !isBox(clicked)) return false;
+    if (late.size === 0) {
+      setTimeout(() => {
+        for (const box of late) { Object.assign(box, given.get(box).flags); show(box); }
+        late.clear();
+      });
+    }
+    late.add(n);
+    return true;
   };
 
   const env = {
@@ -94,13 +195,35 @@ export async function boot(wasmUrl = './core.wasm') {
       return ref(t);
     },
     // patches (textContent on an anchor comment sets its data)
-    host_set_text(h, p, l) { H[h].textContent = rd(p, l); },
-    host_set_attr(h, np, nl, vp, vl) { H[h].setAttribute(rd(np, nl), rd(vp, vl)); },
-    host_set_value(h, p, l) {
-      const n = H[h], v = rd(p, l);
-      if (n.localName === 'select') chosen.set(n, v);
-      n.value = v;
+    host_set_text(h, p, l) {
+      const n = H[h];
+      n.textContent = rd(p, l);
+      // the text of an <option> is its value when it has no other
+      const o = n.nodeType === Node.TEXT_NODE ? n.parentNode : n;
+      if (o?.localName === 'option') optionsChanged(o.closest('select'));
     },
+    host_set_attr(h, np, nl, vp, vl) {
+      const n = H[h], name = rd(np, nl);
+      n.setAttribute(name, rd(vp, vl));
+      if (n.localName === 'option') optionsChanged(n.closest('select'));
+      else if (LIMITS.has(name)) showAgain(n);
+    },
+    host_set_flag(h, np, nl, on) {
+      const n = H[h], name = rd(np, nl), is = on !== 0;
+      if (!LIVE_FLAGS.has(name) || !(name in n)) { n.toggleAttribute(name, is); return; }
+      const before = given.get(n);
+      given.set(n, { ...before, flags: { ...before?.flags, [name]: is } });
+      if (!waits(n)) n[name] = is;
+    },
+    host_set_value(h, p, l, np, nl, how) {
+      const n = H[h], v = { text: rd(p, l), name: rd(np, nl), number: (how & 2) !== 0 }, again = how & 8;
+      given.set(n, { ...given.get(n), [how & 1 ? 'bind' : 'value']: v });
+      if (n === typing && !isBox(n)) {
+        if (how & 4 || says(n, v)) keep(n);
+        else show(n);
+      } else if (!(kept.has(n) && again) && !waits(n)) show(n);
+    },
+    host_typed(h) { return H[h] === typing ? send(String(typing.value ?? ''))[1] : -1; },
     host_toggle_class(h, np, nl, on) { H[h].classList.toggle(rd(np, nl), on !== 0); },
     host_add_style(p, l) {
       const s = document.createElement('style');
@@ -109,15 +232,40 @@ export async function boot(wasmUrl = './core.wasm') {
     },
     // events: the module is called back with the listener it registered (an id
     // and its generation; the module ignores one it has freed, so a listener
-    // on a node that left the page is harmless); default actions are left alone
-    host_on(h, ep, el, id, gen) { H[h].addEventListener(rd(ep, el), () => dispatch(id, gen)); },
+    // on a node that left the page is harmless). A default action is left alone
+    // unless the template says `.prevent`.
+    host_on(h, ep, el, mp, ml, kp, kl, id, gen) {
+      const n = H[h], name = rd(ep, el);
+      const mods = ml ? rd(mp, ml).split(' ') : [], keys = kl ? rd(kp, kl).split('\n') : [];
+      const held = ['ctrl', 'shift', 'alt', 'meta'].filter((k) => mods.includes(k));
+      const listener = (e) => {
+        if (mods.includes('self') && e.target !== n) return;
+        if (!held.every((k) => e[k + 'Key'])) return;
+        if (keys.length) {
+          const key = e.key ?? '';   // a browser that fills a form in sends keys with no name
+          // the Enter that picks a word in an input method is not for the page
+          if (e.isComposing || !keys.includes(key.length === 1 ? key.toLowerCase() : key)) return;
+        }
+        if (mods.includes('once')) n.removeEventListener(name, listener);
+        if (mods.includes('prevent')) e.preventDefault();
+        if (mods.includes('stop')) e.stopPropagation();
+        during(e, () => dispatch(id, gen));
+      };
+      n.addEventListener(name, listener);
+    },
     host_on_input(h, id, gen) {
-      H[h].addEventListener('input', (e) => {
-        const b = te.encode(e.target.value ?? '');
-        const p = inputPtr(b.length);
-        new Uint8Array(mem().buffer).set(b, p);
-        dispatchInput(id, gen, p, b.length);
+      const n = H[h];
+      n.addEventListener('input', (e) => {
+        const [p, l] = send(n.type === 'checkbox' ? String(n.checked) : n.value ?? '');
+        during(e, () => dispatchInput(id, gen, p, l));
       });
+    },
+    host_event_text(what) {
+      return send([now?.type, now?.target?.closest?.(WITH_VALUE)?.value, now?.key][what] ?? '')[1];
+    },
+    host_event_flags() {
+      return [now?.target?.checked, now?.ctrlKey, now?.shiftKey, now?.altKey, now?.metaKey]
+        .reduce((bits, on, i) => bits | (on ? 1 << i : 0), 0);
     },
     // rows: place a node right before an anchor, in the anchor's parent. A node
     // that is on the page already is MOVED where the browser can do that, so it
@@ -127,12 +275,12 @@ export async function boot(wasmUrl = './core.wasm') {
       const n = H[h], at = H[a], par = at.parentNode;
       if (par.moveBefore && n.isConnected && par.isConnected) par.moveBefore(n, at);
       else par.insertBefore(n, at);
-      reselect(par);
+      optionsChanged(par.closest('select'));
     },
     host_remove(h) {   // a no-op for a node that has no parent
       const n = H[h], par = n.parentNode;
       n.remove();
-      if (par) reselect(par);
+      optionsChanged(par?.closest('select'));
     },
     // give handles back: the nodes are the browser's to collect from here on
     host_free(h) { unref(h); },

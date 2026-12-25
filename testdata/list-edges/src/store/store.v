@@ -2,6 +2,8 @@
 // cannot name them.
 module store
 
+import vcsr { Signal, signal }
+
 pub struct Post {
 pub:
 	id       int
@@ -9,6 +11,7 @@ pub:
 	attrs    map[string]string
 	tags     []string
 	comments []Comment
+	stars    &Signal[int] = signal(0)
 }
 
 pub struct Comment {

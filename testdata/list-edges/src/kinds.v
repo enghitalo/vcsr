@@ -13,7 +13,8 @@ type Names = []string
 type Cell = int | string
 
 // Row, Key and ListRow are names that the runtime had for types of its own: V 0.5.3 took one
-// for the other then, so the page showed something else, or did not compile.
+// for the other then, so the page showed something else, or did not compile. For Row it was
+// enough that the app has one.
 struct Row {
 	id int
 }

@@ -300,13 +300,13 @@ fn test_codegen_concatenates_text_parts() {
 
 fn test_codegen_qualifies_inside_string_interpolation_and_skips_keywords() {
 	src := greet_src("<p>{{ 'hi \${name} \${label}' }} {{ int(n) < 10 }}</p>")
-	assert src.contains("runtime.to_str('hi \${g.name.get()} \${g.label()}')")
-	assert src.contains('runtime.to_str(int(g.n.get()) < 10)')
+	assert src.contains(":= 'hi \${g.name.get()} \${g.label()}'\n")
+	assert src.contains(':= int(g.n.get()) < 10\n')
 }
 
 fn test_comments_stay_out_of_the_generated_code() {
 	src := greet_src('<p @click="name.set(label()) // again">{{ n /* how many :( */ + 1 }} {{ name // whose }}</p>')
-	assert src.contains('runtime.to_str(g.n.get()   + 1)')
+	assert src.contains(':= g.n.get()   + 1\n')
 	assert src.contains('runtime.to_str(g.name.get())') // a `//` would take the `)`
 	assert src.contains('g.name.set(g.label())')
 	assert !src.contains('again') && !src.contains('many') && !src.contains('whose')
@@ -321,7 +321,8 @@ fn test_a_comment_beside_a_name_changes_nothing() {
 	}
 	for target in ['name', 'name // who', '/* who */ name'] {
 		src := greet_src('<input @bind="${target}">')
-		assert src.contains('runtime.to_str(g.name.get())') && src.contains('g.name.set(v)'), target
+		assert src.contains('runtime.give_value(field, g.name.get())'), target
+		assert src.contains('g.name.set(runtime.typed(g.name.peek(), v))'), target
 	}
 	shop_error('<p><b @for="x in items" @click="x /* it */"></b></p>', '`x` is a variable of a @for, and not a handler')
 }
@@ -364,7 +365,7 @@ fn test_fields_named_like_soft_keywords_are_qualified() {
 	src := c.codegen()!.source
 	assert src.contains('return runtime.to_str(f.type)')
 	assert src.contains('runtime.to_str(f.it) + ')
-	assert src.contains('runtime.to_str(f.items.get().filter(it > 1).len)')
+	assert src.contains(':= f.items.get().filter(it > 1).len\n')
 	assert src.contains('runtime.to_str(int(f.it))')
 }
 
@@ -374,7 +375,7 @@ fn test_format_specifiers_are_left_alone_by_codegen() {
 		v:    '@[vcsr.Component]\nstruct Cart {\nmut:\n\tprice vcsr.Signal[f64] = signal(1.5)\n\tf int\n\tx int\n}'
 		html: "<p>{{ '\${price:.2f} \${x:x}' }}</p>"
 	)!.codegen()!.source
-	assert src.contains("runtime.to_str('\${c.price.get():.2f} \${c.x:x}')")
+	assert src.contains(":= '\${c.price.get():.2f} \${c.x:x}'\n")
 }
 
 fn test_signals_interpolated_in_a_handler_are_read() {
@@ -412,7 +413,298 @@ fn test_a_signal_is_read_unless_its_own_api_follows() {
 	assert src.contains('g.name.set(g.label())')
 	assert !src.contains('.get().get()')
 	bind_src := greet_src('<input @bind="name">')
-	assert bind_src.contains('g.name.set(v)')
+	assert bind_src.contains('runtime.give_value(field, g.name.get())')
+	assert bind_src.contains('g.name.set(runtime.typed(g.name.peek(), v))')
+}
+
+// V takes `sig.get() * 2` for an int where it is the argument of a generic fn, so a
+// decimal would lose its fraction: a value that is not a plain name goes by a variable
+fn test_a_computed_value_goes_through_a_variable() {
+	src := greet_src('<p :title="n * 2">{{ n }} {{ n + 1 }} {{ n * 2 }}</p>')
+	assert fn_src(src, 'greet_slot0_get') == '(ctxp voidptr) string {
+	mut g := unsafe { &Greet(ctxp) }
+	value0 := g.n.get() * 2
+	return runtime.to_str(value0)'
+	assert fn_src(src, 'greet_slot1_get') == "(ctxp voidptr) string {
+	mut g := unsafe { &Greet(ctxp) }
+	value0 := g.n.get() + 1
+	value1 := g.n.get() * 2
+	return runtime.to_str(g.n.get()) + ' ' + runtime.to_str(value0) + ' ' + runtime.to_str(value1)"
+}
+
+// --- events and form fields (roadmap 6) ------------------------------------------
+
+fn test_a_handler_reads_the_event_it_is_for() {
+	src := greet_src('<input @input="name.set($event.value + \'\${$event.key}\')" @blur="name.set(\'\')">')
+	assert fn_src(src, 'greet_slot0_evt') == "(ctxp voidptr) {
+	mut g := unsafe { &Greet(ctxp) }
+	event := runtime.event()
+	g.name.set(event.value + '\${event.key}')"
+	assert !fn_src(src, 'greet_slot1_evt').contains('runtime.event()') // it asks nothing of it
+	// a loop variable called event stays the user's
+	rows := shop_src('<ul><li @for="event in items" @click="buy(event.id + $event.value.len)">x</li></ul>')
+	assert rows.contains('event_ := runtime.event()')
+	assert rows.contains('s.buy(event.id + event_.value.len)')
+}
+
+fn test_the_event_is_only_for_handlers() {
+	for html in ['<p>{{ $event.value }}</p>', '<p :title="$event.key">x</p>',
+		'<div><b @if="$event.checked">x</b></div>', '<input @bind="$event.value">'] {
+		analyze(v: greet_v, html: html) or {
+			assert err.msg().contains('$event') && err.msg().contains('handler'), err.msg()
+			continue
+		}
+		assert false, html
+	}
+}
+
+fn test_modifiers_and_keys_go_with_the_slot() {
+	src := greet_src('<input @keydown.ctrl.enter.esc.prevent.stop="label()" @submit.prevent>')
+	assert src.contains(".event, path: []int{}, name: 'keydown', mods: 'ctrl prevent stop', keys: 'Enter\\nEscape' }")
+	assert src.contains(".event, path: []int{}, name: 'submit', mods: 'prevent' }")
+}
+
+fn test_flags_and_shown_values_are_bound_as_such() {
+	src := greet_src('<input :disabled="n > 1" :value="name" :checked="n == 0">')
+	assert src.contains('runtime.bind_flag_ctx(mut ins, 0, voidptr(&g), greet_slot0_get)')
+	assert fn_src(src, 'greet_slot0_get') == '(ctxp voidptr) bool {
+	mut g := unsafe { &Greet(ctxp) }
+	return g.n.get() > 1'
+	assert src.contains('runtime.bind_shown_ctx(mut ins, 1, voidptr(&g), greet_slot1_give)')
+	assert fn_src(src, 'greet_slot1_give') == '(ctxp voidptr, field voidptr) {
+	mut g := unsafe { &Greet(ctxp) }
+	runtime.give_value(field, g.name.get())'
+	assert src.contains('runtime.bind_flag_ctx(mut ins, 2, voidptr(&g), greet_slot2_get)')
+	twice := greet_src('<input type="range" :value="n * 2">') // by a variable: V would say int
+	assert fn_src(twice, 'greet_slot0_give') == '(ctxp voidptr, field voidptr) {
+	mut g := unsafe { &Greet(ctxp) }
+	value0 := g.n.get() * 2
+	runtime.give_value(field, value0)'
+}
+
+const sign_up_v = '
+import vcsr
+import store { Plan }
+
+type Agreed = bool
+type Years = int
+
+struct Guest {
+	name  string
+	diet  &vcsr.Signal[Diet]
+	table ?int
+	seen  bool
+}
+
+enum Diet {
+	any
+	vegan
+}
+
+@[vcsr.Component]
+struct SignUp {
+	type  string = "new"
+	title string
+	open  bool
+	agree Agreed
+	check fn () bool
+mut:
+	mail   &vcsr.Signal[string]          = vcsr.signal("")
+	age    &vcsr.Signal[int]             = vcsr.signal(0)
+	years  &vcsr.Signal[Years]           = vcsr.signal(Years(0))
+	yes    &vcsr.Signal[bool]            = vcsr.signal(false)
+	ok     &vcsr.Signal[Agreed]          = vcsr.signal(Agreed(false))
+	diet   &vcsr.Signal[Diet]            = vcsr.signal(Diet.any)
+	plan   &vcsr.Signal[Plan]            = vcsr.signal(Plan.free)
+	when   &vcsr.Signal[store.Day]       = vcsr.signal(store.Day.monday)
+	tags   &vcsr.Signal[[]string]        = vcsr.signal([]string{})
+	costs  &vcsr.Signal[map[string]int]  = vcsr.signal(map[string]int{})
+	first  &vcsr.Signal[Guest]           = vcsr.signal(Guest{})
+	letter &vcsr.Signal[rune]            = vcsr.signal(`a`)
+	maybe  &vcsr.Signal[?string]         = vcsr.signal(?string(none))
+	guests []Guest
+	others Others
+}
+
+fn (mut s SignUp) send() {}
+fn (mut s SignUp) log(words ...string) {}
+fn (mut s SignUp) key(e vcsr.DomEvent) {}
+fn (mut s SignUp) move(from int, to fn (a int, b int) int) {}
+fn (mut s SignUp) seat(at int,
+) {}
+fn (s &SignUp) ready() bool { return true }
+fn (s &SignUp) left(of int) int { return of }
+fn (s &SignUp) note_of(g Guest) &vcsr.Signal[string] { return s.mail }
+'
+
+fn sign_up(html string) string {
+	return sign_up_with(sign_up_v, html)
+}
+
+fn sign_up_with(src string, html string) string {
+	c := analyze(v: src, html: html) or { return err.msg() }
+	c.codegen() or { return err.msg() }
+	return ''
+}
+
+// V would refuse these too, but it says so of the generated file
+fn test_a_bind_needs_a_signal_that_a_field_can_write() {
+	// (the field called `type` does not make `string` the name of another type)
+	for target in ['mail', 'age', 'years', 'yes', 'diet', 'plan', 'when', 'note_of(guests[0])',
+		'guests[0].diet', 'others.mail', 'others.find(3)'] {
+		assert sign_up('<p><input @bind="${target}"></p>') == '', target
+	}
+	assert sign_up('<ul><li @for="g in guests"><input @bind="g.diet"></li></ul>') == ''
+	assert sign_up('<ul><li @for="o in others.all()"><input @bind="o"><input @bind="o.name"></li></ul>') == ''
+	for target, typ in {
+		'title':          'string'
+		'first.name':     'string'
+		'guests':         '[]Guest'
+		'guests[0].name': 'string'
+		'tags.len':       'int'
+		'age.get()':      'int'
+		'ready()':        'bool'
+	} {
+		msg := sign_up('<p>\n<input @bind="${target}"></p>')
+		assert msg.starts_with('@bind="${target}": `${target}` has type ${typ}, and a field writes to a signal'), msg
+		assert msg.ends_with('(component SignUp, line 2, col 1 of the template)'), msg
+	}
+	for source, target in {
+		'title in tags':    'title' // the variable, and not the field
+		'g in guests':      'g.name'
+		'(i, g) in guests': 'i'
+	} {
+		msg := sign_up('<ul><li @for="${source}"><input @bind="${target}"></li></ul>')
+		assert msg.contains('a field writes to a signal'), msg
+	}
+	for target in ['tags', 'costs', 'first', 'letter', 'maybe'] {
+		msg := sign_up('<p><input @bind="${target}"></p>')
+		assert msg.contains('@bind="${target}": the signal holds a ') && msg.contains('an enum'), msg
+	}
+}
+
+// `{{ g.diet }}` would show `&vcsr.Signal[Diet]{…`
+fn test_a_signal_in_something_is_not_its_value() {
+	for ok in ['mail', 'mail.get()', 'guests[0].diet.get()', 'guests[0].diet.get() == .any',
+		'note_of(guests[0]).get()', 'others.mail', 'guests[0].name'] {
+		assert sign_up('<p :title="${ok}">{{ ${ok} }}</p>') == '', ok
+	}
+	for bad in ['guests[0].diet', 'note_of(guests[0])'] {
+		assert sign_up('<p>{{ ${bad} }}</p>').starts_with('{{ ${bad} }}: this is a signal, and what it holds is ${bad}.get() (component'), bad
+		assert sign_up('<p :title="${bad}"></p>').starts_with(':title="${bad}": this is a signal'), bad
+	}
+	msg := sign_up('<ul><li @for="g in guests" :key="g.diet"></li></ul>')
+	assert msg.starts_with(':key="g.diet": this is a signal'), msg
+}
+
+fn test_a_checkbox_needs_a_bool() {
+	for target in ['yes', 'ok', 'others.mail'] {
+		assert sign_up('<p><input type="checkbox" @bind="${target}"></p>') == '', target
+	}
+	for target in ['age', 'mail', 'diet'] {
+		msg := sign_up('<p><input TYPE="CheckBox" @bind="${target}"></p>')
+		assert msg.contains('@bind="${target}": a checkbox is on or off'), msg
+	}
+	assert sign_up('<p><input type="radio" value="any" @bind="diet"></p>') == ''
+}
+
+fn test_a_condition_is_true_or_false() {
+	html := {
+		'@if':       '<p><b @if="?"></b></p>'
+		'@else-if':  '<p><b @if="open"></b><b @else-if="?"></b></p>'
+		':disabled': '<p><input :disabled="?"></p>'
+		':CHECKED':  '<p><input :CHECKED="?"></p>'
+		'class:on':  '<p class:on="?"></p>'
+	}
+	for what, page in html {
+		for ok in ['open', '!open', 'agree', 'yes', 'yes.get()', 'ready', 'ready()', '!ready()',
+			'first.seen', 'guests[0].seen', 'age > 1', 'tags.len > 0 && open', 'left(1) + 2 > age',
+			"title == ''", 'check()', 'others.mail', 'true', "'a' in tags", '(age > 1)',
+			'if open { true } else { false }'] {
+			assert sign_up(page.replace('?', ok)) == '', '${what}="${ok}"'
+		}
+		for bad, typ in {
+			'title':              'string'
+			'!title':             'string'
+			'tags.len':           'int'
+			'age':                'int'
+			'years /* of age */': 'Years'
+			'guests[0].table':    '?int'
+			'left(1)':            'int'
+			'mail.get()':         'string'
+			"'yes'":              'string'
+		} {
+			msg := sign_up(page.replace('?', bad))
+			assert msg.starts_with('${what}="') && msg.contains('has type ${typ} (component SignUp'), '${what}="${bad}": ${msg}'
+		}
+	}
+	assert sign_up('<p :hidden="!"></p>').contains(':hidden="!": there is nothing after the !')
+	// where it is no condition, any type goes
+	assert sign_up('<p :title="title" :aria-busy="age"><svg :hidden="title"></svg></p>') == ''
+	assert sign_up('<ul><li @for="o in others.all()"><b @if="o"></b></li></ul>') == '' // V knows
+}
+
+fn test_a_method_that_gives_nothing_is_no_value() {
+	src := sign_up_v + '\nfn (mut s SignUp) save() ! {}\nfn (mut s SignUp) find() ? {}\n'
+	for call in ['save()', 'find()'] {
+		what := 'this is true or false, and `${call}` has type '
+		for html, want in {
+			'<p :hidden="${call}"></p>':      what
+			'<p><b @if="!${call}"></b></p>':  what
+			'<p><input @bind="${call}"></p>': '`${call}` gives nothing'
+		} {
+			assert sign_up_with(src, html).contains(want), html
+		}
+	}
+}
+
+// a name that is in another file may be one for `bool`: V knows
+fn test_a_type_of_another_file_is_left_to_v() {
+	src := '
+import vcsr
+import store
+
+struct Row {
+	on Flag
+}
+
+@[vcsr.Component]
+struct Page {
+	plain Flag
+	other store.Flag
+	flag  &vcsr.Signal[Flag]       = vcsr.signal(Flag(false))
+	far   &vcsr.Signal[store.Flag] = vcsr.signal(store.Flag(false))
+	rows  []Row
+}
+
+fn (p &Page) is_on() Flag { return p.plain }
+'
+	for ok in ['plain', 'other', 'flag', '!flag', 'far', 'rows[0].on', 'is_on()'] {
+		analyze(v: src, html: '<p><b @if="${ok}" :hidden="${ok}" class:on="${ok}"></b></p>')!.codegen()!
+	}
+	for ok in ['flag', 'far'] {
+		analyze(v: src, html: '<p><input type="checkbox" @bind="${ok}"></p>')!.codegen()!
+	}
+	// but this one is a type of the file
+	analyze(v: src, html: '<p :hidden="rows[0]"></p>') or {
+		assert err.msg().contains('has type Row'), err.msg()
+		return
+	}
+	assert false
+}
+
+fn test_a_handler_gives_its_method_what_it_takes() {
+	for ok in ['send', 'send()', 'log', 'key($event)', 'move(1, others.sum)', 'yes.set(true)',
+		'others.go'] {
+		assert sign_up('<p @click="${ok}"></p>') == '', ok
+	}
+	one := sign_up('<p @keydown.enter="key"></p>')
+	assert one.starts_with('@keydown="key": `key` takes an argument: write what it gets, as in key($event)'), one
+	assert sign_up('<p @click="move"></p>').contains('`move` takes 2 arguments: write what it gets, as in move(…)')
+	assert sign_up('<p @click="seat"></p>').contains('`seat` takes an argument')
+	for field in ['title', 'mail', 'check'] {
+		assert sign_up('<p @click="${field}"></p>').contains('@click="${field}": `${field}` is not a method of SignUp'), field
+	}
 }
 
 const kw_member_v = '
@@ -465,9 +757,9 @@ fn test_a_signal_passed_as_mut_or_ref_stays_the_signal() {
 fn test_a_signal_after_an_and_operator_is_read() {
 	src := greet_src('<div><b @if="n > 0 && name != \'\'">a</b><i :title="n&&n">b</i><u :title="7 & n">c</u><u :title="label(n) &n">d</u></div>')
 	assert src.contains("holds0 := g.n.get() > 0 && g.name.get() != ''")
-	assert src.contains('to_str(g.n.get()&&g.n.get())')
-	assert src.contains('to_str(7 & g.n.get())')
-	assert src.contains('to_str(g.label(g.n.get()) &g.n.get())')
+	assert src.contains(':= g.n.get()&&g.n.get()\n')
+	assert src.contains(':= 7 & g.n.get()\n')
+	assert src.contains(':= g.label(g.n.get()) &g.n.get()\n')
 	refs := greet_src('<div><i @click="label(1, &name)">b</i><i @click="label(true && &name == &n)">c</i></div>')
 	assert refs.contains('g.label(1, &g.name)')
 	assert refs.contains('g.label(true && &g.name == &g.n)')
@@ -674,18 +966,21 @@ mut:
 	one   &vcsr.Signal[int] = vcsr.signal(1)
 	two   & vcsr.Signal[int] = vcsr.signal(2)
 	three &/* c */vcsr.Signal[int] = vcsr.signal(3)
+	four  &vcsr .	Signal [int] = vcsr.signal(4)
 	maybe ?&vcsr.Signal[int]
 	give  fn () &vcsr.Signal[int] = unsafe { nil }
 	all   []&vcsr.Signal[int]
 	by    map[string]&vcsr.Signal[int]
+	from  chan vcsr.Signal[int]
+	other vcsr.NoSignal[int]
 }
 '
 		html: '<p>{{ one }}</p>'
 	)!
-	for name in ['one', 'two', 'three'] {
+	for name in ['one', 'two', 'three', 'four'] {
 		assert c.signal_field(name)!.typ == 'int', name
 	}
-	for name in ['maybe', 'give', 'all', 'by'] {
+	for name in ['maybe', 'give', 'all', 'by', 'from', 'other'] {
 		assert c.signal_field(name) == none, name
 	}
 }
@@ -765,8 +1060,8 @@ fn test_blocks_inside_a_row() {
 		return 0
 	}
 	return 1'
-	assert src.contains('return runtime.to_str(item.note.get())')
-	assert src.contains('item.note.set(v)')
+	assert src.contains('runtime.give_value(field, item.note.get())')
+	assert src.contains('item.note.set(runtime.typed(item.note.peek(), v))')
 }
 
 fn test_for_errors() {

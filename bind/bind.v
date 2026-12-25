@@ -109,7 +109,7 @@ pub fn plan(ct CompiledTemplate) !BindingPlan {
 					row_plan: plan(s.row)!
 				}
 			}
-			.toggle, .classes {
+			.toggle, .classes, .flag, .value {
 				bp.bindings << Binding{
 					kind:       .effect
 					slot:       i

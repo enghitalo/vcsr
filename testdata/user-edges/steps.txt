@@ -1,0 +1,96 @@
+click .caps
+click .on
+input .many a
+click .on
+input .text 13
+input .text 16
+input .text 19
+input .text 99
+input .text 5
+input .text +1
+input .text 1.
+input .text 0x1
+input .text 1_000
+input .text nan
+input .text 1.e1
+input .text 1e400
+input .text 1e1
+input .text .5
+input .text -7
+input .text two  words
+press .text Enter
+press .text z
+input .text m
+click .first
+input .text bx
+click .on
+click .on
+input .text none
+click .on
+click .on
+input .text 5
+click .on
+click .on
+click .r1
+click .r2
+click .r2
+click .r3
+click .r4
+click .r5
+check .r1
+check .r1
+click .box
+check .box
+uncheck .box
+uncheck .box
+click .clear
+input .few 3
+press .few .
+input .few 9
+input .few
+input .echo ab
+press .echo c
+press .echo shift+D
+press .echo ctrl+b
+press .echo Enter
+input .echo
+input .echo abcD
+press .echo Enter
+press .no-a a
+press .no-a b
+click .clear
+input .no-0 1.0
+input .half 1.50
+input .same 1.5
+click .kept
+click .both shift
+click .both
+click .meta
+click .meta meta
+click .held shift
+click .held ctrl+shift
+click .held alt
+click .third
+press .link Enter
+click .far
+click .sum
+click .open
+click .clear
+input .area text
+click .seven
+click .none
+click .opt
+click .gone
+click .clear
+click .ok
+input .q1 x
+click .ok
+input .q2 y
+click .ok
+click .g2
+click .ok
+input .q1
+click .draft
+click .as-is
+press .one Enter
+press .stuck Enter

@@ -33,7 +33,7 @@ ships an example under `examples/` whose README shows a screenshot taken by
 - [x] **5. `@for` keyed lists** ★ `examples/todo`
   Rows cloned from the row sub-template per item of a `Signal[[]T]`, the loop
   variable (and index) in scope, rows reused by `:key`.
-- [ ] **6. Events and forms** ★
+- [x] **6. Events and forms** ★ `examples/forms`
   Modifiers (`.prevent`, `.stop`, key filters like `.enter`), event values,
   `@bind` for checkboxes, selects and numbers.
 - [ ] **7. Child components** ★ `examples/components`

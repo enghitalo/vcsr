@@ -24,9 +24,9 @@ fn test_rows_come_and_go() {
 	mut t := Todos{}
 	v := t.view()
 	v.input('.draft', '  Call Ana ')
-	v.dispatch('.add', 'click')
+	v.press('.draft', 'Enter')
 	assert texts(v).last() == '4. Call Ana' && v.value_of('.draft') == ''
-	v.dispatch('.add', 'click') // nothing typed, nothing added
+	v.click('.add') // nothing typed, nothing added
 	assert v.count('.todo') == 4
 	v.dispatch('.todo:nth-child(1) .remove', 'click')
 	assert texts(v) == ['1. Book the dentist', '2. Bake bread', '3. Call Ana']

@@ -30,27 +30,43 @@ pub fn (v View) count(sel string) int {
 	return v.find_all(sel).len
 }
 
-// dispatch fires `event` on the first element that matches `sel`, as a user's
-// click does: the event bubbles to the handlers of its ancestors.
-pub fn (v View) dispatch(sel string, event string) {
-	fire(v.find(sel), event)
+// dispatch fires `event` on the first element that matches `sel`, and nothing else: it
+// bubbles to the handlers of its ancestors. It returns false if one of them prevented
+// what the browser does by itself. For what a user does, see user_notd_wasm_browser.v.
+pub fn (v View) dispatch(sel string, event string) bool {
+	settle()
+	allowed := fire(v.find(sel), name: event)
+	settle()
+	return allowed
 }
 
-// input types `value` into the first element that matches `sel`.
-pub fn (v View) input(sel string, value string) {
-	mut n := v.find(sel)
-	type_into(mut n, value)
+// is_on reports whether the checkbox, the radio button or the option that matches `sel` is
+// on.
+pub fn (v View) is_on(sel string) bool {
+	return v.find(sel).is_on()
 }
 
 // focus moves the focus to the first element that matches `sel`. The node that
 // had it is blurred, and so is this one if it is later taken off the page.
 pub fn (v View) focus(sel string) {
+	settle()
 	focus(v.find(sel))
+	settle()
 }
 
 // value_of is the form value of the first element that matches `sel`.
 pub fn (v View) value_of(sel string) string {
-	return v.find(sel).value
+	return v.find(sel).holds()
+}
+
+// fields is what the user sees in each form field of the view, in document order: its
+// value, or `on` or `off` for a checkbox and a radio button.
+pub fn (v View) fields() []string {
+	return unsafe { &Node(v.root) }.all(['input', 'select', 'textarea']).map(match true {
+		!it.is_box() { it.holds() }
+		it.is_on() { 'on' }
+		else { 'off' }
+	})
 }
 
 // text is the textContent of the first element that matches `sel`.
@@ -126,6 +142,37 @@ fn (n &Node) is(c Compound) bool {
 		}
 	}
 	return c.nth == 0 || n.element_index() == c.nth
+}
+
+// all is the elements in the node that have one of `tags`, or any if there is none, in
+// document order.
+fn (n &Node) all(tags []string) []&Node {
+	mut out := []&Node{}
+	for ch in n.children {
+		if ch.tag in tags || (tags.len == 0 && ch.tag != '') {
+			out << ch
+		}
+		out << ch.all(tags)
+	}
+	return out
+}
+
+// closest is the innermost of the node and what it is in that has one of `tags`, or nil.
+fn (n &Node) closest(tags []string) &Node {
+	mut cur := unsafe { n }
+	for cur != unsafe { nil } && cur.tag !in tags {
+		cur = cur.parent
+	}
+	return cur
+}
+
+// top is the root of the tree the node is in.
+fn (n &Node) top() &Node {
+	mut cur := unsafe { n }
+	for cur.parent != unsafe { nil } {
+		cur = cur.parent
+	}
+	return cur
 }
 
 // element_index is the node's place among its parent's element children, from 1.

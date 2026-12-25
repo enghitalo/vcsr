@@ -1,0 +1,108 @@
+input .name Bia
+press .name Enter
+check .agree
+press .name Enter
+input .name Ana
+click .send
+click .clear
+input .age 41
+input .age 1.
+input .age
+input .age -7
+input .age
+press .age -
+press .age 5
+input .price 0.1
+input .price 2.50
+input .price
+press .price 3
+press .price .
+press .price 5
+press .price a
+press .price 0
+click .terms
+click .terms
+check .large
+check .small
+input .color blue
+input .color red
+click .rename
+click .rename
+input .count 3
+press .notes Enter
+press .notes x
+input .level 450
+input .level 77
+click .wide
+input .level 900
+click .reset
+click .rename
+input .name Zoe
+input .name Zoe Maria
+click .clear
+input .code xyz
+press .code q
+press .code Enter
+click .go
+input .need x
+click .go
+press .go Enter
+click .clear
+click .open-brief
+input .word one
+press .word Escape
+click .open-brief
+input .word two
+press .word Enter
+click .open-brief
+click .end
+click .clear
+input .unit g
+input .unit none
+input .unit kg
+press .req x
+click .in-set
+click .busy
+click .in-set
+press .req x
+click .stuck
+click .busy
+click .stuck
+click .show
+click .sum
+click .show
+click .show
+press .sum Enter
+click .stop
+click .once
+click .once alt
+click .once alt
+click .self
+click .in-self
+click .link
+click .quiet
+click .held
+click .held ctrl
+click .fixed
+click .b
+click .clear
+click .for-sub
+press .sub Space
+click .clear
+press .keys Escape
+press .keys ArrowUp
+press .keys x
+press .keys shift+X
+press .keys a
+click .clear
+press .keys ctrl+s
+press .keys ctrl+shift+ArrowUp
+press .keys alt+meta+k
+click .clear
+input .lines>li:nth-child(1)>.text first
+input .lines>li:nth-child(2)>.text second
+input .lines>li:nth-child(2)>.qty 12
+check .lines>li:nth-child(1)>.done
+uncheck .lines>li:nth-child(2)>.done
+click .lines>li:nth-child(1)>.drop
+input .lines>li:nth-child(1)>.qty 3

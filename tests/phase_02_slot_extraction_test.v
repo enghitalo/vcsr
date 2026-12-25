@@ -73,6 +73,41 @@ fn test_bind_slot() {
 	assert ct.slots[0].target_expr == 'draft'
 }
 
+// a boolean attribute counts by being there, so it is not written as `disabled="false"`;
+// for any other a bool is a text
+fn test_boolean_attributes_are_flags() {
+	ct := compile('<button :DISABLED="busy" :aria-busy="busy" :hidden="off" :draggable="on"></button>')
+	assert ct.slots.map(it.kind) == [SlotKind.flag, .attr, .flag, .attr]
+	assert ct.slots.map(it.name) == ['disabled', 'aria-busy', 'hidden', 'draggable']
+	assert compile('<svg :hidden="off"></svg>').slots[0].kind == SlotKind.attr // it has none
+	assert compile('<svg><input :value="n"></svg>').slots[0].kind == SlotKind.attr // no field
+	// those of the HTML standard, `hidden`, and `indeterminate`, which is a property
+	for name in 'allowfullscreen async autofocus autoplay checked controls default defer disabled
+		formnovalidate hidden indeterminate inert ismap itemscope loop multiple muted nomodule
+		novalidate open playsinline readonly required reversed selected'.fields() {
+		assert compile('<input :${name}="x">').slots[0].kind == SlotKind.flag, name
+	}
+}
+
+// :value on a field is what it shows; anywhere else it is an attribute
+fn test_the_value_of_a_field_is_a_slot_of_its_own() {
+	for field in ['<input :value="x">', '<input type="range" :value="x">',
+		'<INPUT type="checkbox" :value="x">', '<textarea :value="x"></textarea>',
+		'<select :value="x"></select>'] {
+		assert compile(field).slots[0].kind == SlotKind.value, field
+	}
+	for other in ['<option :value="x">a</option>', '<button :value="x">a</button>',
+		'<li :value="x">a</li>'] {
+		assert compile(other).slots[0].kind == SlotKind.attr, other
+	}
+}
+
+fn test_event_slot_carries_modifiers_and_keys() {
+	s := compile('<input @keydown.ctrl.enter.prevent="save">').slots[0]
+	assert s.modifiers == ['ctrl', 'prevent']
+	assert s.keys == ['Enter']
+}
+
 fn test_static_attrs_are_preserved_dynamic_stripped() {
 	ct := compile('<a href="/x" @click="go">y</a>')
 	assert ct.html == '<a href="/x">y</a>'

@@ -195,12 +195,15 @@ fn (mut p Parser) parse_element() !ast.Node {
 			}
 		} else if aname.starts_with('@') {
 			rest := aname[1..]
-			if rest in ['bind', 'if', 'else-if', 'for'] || rest.len == 0 || rest.starts_with('.') {
+			if rest in ['bind', 'if', 'else-if', 'for'] {
 				if aval.trim_space() == '' {
 					return error('${aname} on <${tag}> needs a value at ${p.at(apos)}')
 				}
 			}
 			if rest == 'bind' {
+				if node.binding != none {
+					return error('<${tag}> at ${p.at(open)} has two @bind: a field writes to one signal')
+				}
 				node.binding = ast.Binding{
 					target_expr: aval
 				}
@@ -225,15 +228,7 @@ fn (mut p Parser) parse_element() !ast.Node {
 					return error('malformed @for "${aval}" at ${p.at(apos)} (expected "item in source" or "(i, item) in source")')
 				}
 			} else {
-				ev := rest.split('.')
-				if ev[0] == '' || aval.trim_space() == '' {
-					return error('event ${aname} on <${tag}> needs a handler, e.g. ${aname}="method", at ${p.at(apos)}')
-				}
-				node.events << ast.Event{
-					name:         ev[0]
-					modifiers:    if ev.len > 1 { ev[1..] } else { []string{} }
-					handler_expr: aval.trim_space()
-				}
+				node.events << p.read_event(tag, rest, aval, apos)!
 			}
 		} else if aname.starts_with('class:') {
 			if aname.len == 6 || aval.trim_space() == '' {
@@ -288,6 +283,9 @@ fn (mut p Parser) parse_element() !ast.Node {
 	}
 	if has_for && conds > 0 {
 		return error('<${tag}> at ${p.at(open)} has both @for and @if/@else: put the condition on a wrapper element, or filter the list')
+	}
+	if !is_comp {
+		p.check_field(node, open)!
 	}
 	if has_for {
 		node.each = ast.Each{

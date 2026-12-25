@@ -25,8 +25,8 @@ export default async (page, { ok }) => {
   ok(await has('.todo:nth-child(1).done') === 1 && await text('.left') === '1 left', 'a click in a row acts on its item');
 
   await page.fill('#app .draft', 'Call Ana');
-  await page.click('#app .add');
-  ok(await texts() === '1. Bake bread, 2. Book the dentist, 3. Water the plants, 4. Call Ana', 'Add puts a row at the end');
+  await page.press('#app .draft', 'Enter');
+  ok(await texts() === '1. Bake bread, 2. Book the dentist, 3. Water the plants, 4. Call Ana', 'Enter, or Add, puts a row at the end');
   ok(await page.$$eval('#app .todo', (rows) => rows.map((r) => r.dataset.was ?? 'new').join()) === '3,2,1,new',
     'and builds only that one');
   const four = await handles();

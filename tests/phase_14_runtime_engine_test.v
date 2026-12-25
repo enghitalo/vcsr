@@ -423,6 +423,11 @@ fn mail_note(ctx voidptr) string {
 	return m.note.get()
 }
 
+fn mail_give_note(ctx voidptr, field voidptr) {
+	mut m := unsafe { &Mail(ctx) }
+	runtime.give_value(field, m.note.get())
+}
+
 fn mail_set_note(ctx voidptr, v string) {
 	mut m := unsafe { &Mail(ctx) }
 	m.note.set(v)
@@ -455,7 +460,7 @@ fn mail_build(ctx voidptr, branch int) View {
 		else {
 			mut ins := mail_many_tpl.instance()
 			bind_text_ctx(mut ins, 0, ctx, mail_n)
-			bind_value_ctx(mut ins, 1, ctx, mail_note, mail_set_note)
+			bind_value_ctx(mut ins, 1, ctx, mail_give_note, mail_set_note)
 			bind_if_ctx(mut ins, 2, ctx, mail_has_note, mail_note_view)
 			return ins.view()
 		}
