@@ -1,7 +1,7 @@
 // Phase 04 — Component model: pair the file triplet, resolve refs, EMIT PLAIN V.
 //
 // GOAL: a component is three co-located files sharing a basename — `name.v`
-// (logic: the @[component] struct + signals + handlers), `name.html` (template),
+// (logic: the @[vcsr.Component] struct + signals + handlers), `name.html` (template),
 // `name.css` (styles, optional). vcsr pairs them, resolves the template's
 // references against the struct's fields/methods, and GENERATES `name.gen.v`:
 // plain V implementing `view()`/`style()` that imports only the vcsr runtime.
@@ -17,9 +17,8 @@ import vcsr.css
 // A component fixture: the three files' contents. `analyze` is what vcsr does
 // after reading them off disk (paired by basename).
 const counter_v = '
-@[component]
+@[vcsr.Component]
 pub struct Counter {
-	vcsr.Component
 mut:
 	count vcsr.Signal[int] = signal(0)
 }
@@ -43,6 +42,126 @@ fn test_extracts_struct_and_fields() {
 	assert c.name == 'Counter'
 	assert c.signal_field('count')!.typ == 'int'
 	assert c.has_method('inc')
+}
+
+// component_name is the struct vcsr takes for the component of a logic file.
+fn component_name(v string) string {
+	c := analyze(v: v, html: '<p>x</p>') or { return err.msg() }
+	return c.name
+}
+
+fn test_the_mark_says_which_struct_is_the_component() {
+	// every way V reads the mark, with the import that gives it that name
+	for file in [
+		'import vcsr\n#\n@[vcsr.Component]',
+		'import vcsr { signal }\n#\n@[vcsr.Component; heap]',
+		'import vcsr\n#\n@[heap; vcsr.Component]',
+		'import vcsr\n#\n@[heap;\n\tvcsr.Component]',
+		'import vcsr\n#\n@[heap\n\tvcsr.Component]',
+		'import vcsr\n#\n@[vcsr.Component\n\theap]',
+		'import vcsr\n#\n@[heap vcsr.Component]',
+		'import vcsr\n#\n@[vcsr.Component, heap]',
+		'import vcsr\n#\n@[vcsr.Component()]',
+		'import vcsr\n#\n@[vcsr.Component (); heap]',
+		"import vcsr\n#\n@[deprecated: 'x'; vcsr.Component]",
+		"import vcsr\n#\n@[deprecated: 'use New'\n\tvcsr.Component]", // V takes one value, then a name
+		"import vcsr\n#\n@[table: 'todos' vcsr.Component]",
+		'import vcsr\n#\n@[table: todos vcsr.Component]',
+		"import vcsr\n#\n@[Route(path: '/') vcsr.Component]",
+		"import vcsr\n#\n@[Route(methods: ['GET', 'PUT']); vcsr.Component]",
+		'import vcsr\n#\n@[heap; if debug ?; vcsr.Component]',
+		'import vcsr\n#\n@[heap; if debug ? && (linux || macos)\n\tvcsr.Component]',
+		'import vcsr\n#\n@[vcsr.Component]\n@[heap]',
+		'import vcsr as ui\n#\n@[ui.Component]',
+		'import vcsr as ui\n#\n@[vcsr.Component]',
+		'import vcsr as it\n#\n@[it.Component]',
+		'import vcsr as ui { Component }\n#\n@[Component]',
+		'import someone.vcsr as ui\n#\n@[ui.Component]',
+		'import vcsr { Component, signal }\n#\n@[Component]',
+		'import vcsr {\n\tComponent\n\tsignal\n}\n#\n@[Component]',
+		'import vcsr\n#\n@[component]', // before V refused undeclared attributes
+	] {
+		v := file.replace('#', 'struct Item { id int }') + '\nstruct List { size int }'
+		assert component_name(v) == 'List', v
+		assert component_name(v.replace('\n', '\r\n')) == 'List', v
+	}
+	// on the line of something else
+	assert component_name('struct Item { id int } @[vcsr.Component] struct List { size int }') == 'List'
+	assert component_name('struct Item { id int }\n/* a list */ @[vcsr.Component]\nstruct List { size int }') == 'List'
+}
+
+fn test_another_library_s_component_is_not_the_mark() {
+	for file in ['import ecs\n@[ecs.Component]', 'import ecs { Component }\n@[Component]',
+		'import vcsr as ui\nimport ecs as x\n@[x.Component]', "import vcsr\n@[table: 'vcsr.Component']",
+		'import vcsr\n@[like: vcsr.Component]', 'import vcsr.router { Component }\n@[Component]',
+		'import vcsr { signal }\nimport ecs { Component }\n@[Component]',
+		'import vcsr { Component }\n@[like: ecs.Component]'] {
+		v := file + '\nstruct Position { x int }\n@[vcsr.Component]\nstruct List { size int }'
+		assert component_name(v) == 'List', v
+	}
+	// nor is the name of an argument, of an attribute that has a value, or of a condition
+	for group in ["Route(path: '/', component: 'list')", 'Route(component)', "component: 'list'",
+		"component('list')", 'if component ?', 'if !component ?', 'inline; if debug && component ?',
+		'inline; if debug || component ?', 'inline; if (component ?) && linux',
+		'inline, if linux && (component ?)'] {
+		v := 'import vcsr\n@[${group}]\nfn f() {}\nstruct Position { x int }\n@[vcsr.Component]\nstruct List { size int }'
+		assert component_name(v) == 'List', v
+	}
+}
+
+fn test_only_code_is_read_for_the_component() {
+	// a mark or a struct that a comment or a string mentions is neither
+	mark := '@[vcsr.Component]'
+	for v in [
+		'struct Item { id int }\n// ${mark}\n${mark}\nstruct List { size int }',
+		'/*\n${mark}\n/* nested */\n${mark}\n//*/\nstruct Item { id int }\n${mark}\nstruct List { size int }',
+		"const help = '\n${mark}\n'\nstruct Item { id int }\n${mark}\nstruct List { size int }",
+		'${mark}\n// List is the struct that holds the items.\nstruct List { size int }',
+		'${mark} // the struct vcsr renders\npub struct List { size int }',
+	] {
+		assert component_name(v) == 'List', v
+	}
+	// what has a quote or a comment in it that is none: the comment after it is one
+	for line in ["const path = r'c:\\'", 'const path = r"c:\\"', "const quote = `'`", 'const s = "it\'s"',
+		"const s = 'it\\'s'", "const s = 'a \${'b'}'", "const s = c'\${'", "const s = js'\\'\${'b'}'",
+		'#flag -DVERSION=\\"1.2', "#include <math.h> # It's C's", '#flag -I/src/*',
+		'#include "struct.h"'] {
+		assert component_name('${line}\n// ${mark}\nstruct Item { id int }\n${mark}\nstruct List { size int }') == 'List', line
+	}
+	// a file cut short is V's to report
+	for tail in ['fn (l List', "const s = 'open", "const s = r'open", 'const s = "\\', '/* open',
+		'// end', '/', '@[', '@[heap'] {
+		assert component_name('${mark}\nstruct List { size int }\n${tail}') == 'List', tail
+		assert component_name('struct List { size int }\n${tail}') == 'List', tail
+	}
+	// so is a quote or an end of comment that is missing: what comes after is still read
+	for open in ["fn (l List) add() { l.set('new) }", '/* add', 'fn (l List) add() { l.s#[1..] }'] {
+		c := analyze(v: '${mark}\nstruct List {}\n${open} fn (l List) clear() {}', html: '<p>x</p>')!
+		assert c.has_method('clear'), open
+	}
+	// also where a later quote, or an apostrophe in a comment, seems to be the missing one
+	for clear in ["{ l.set('') }", "{ l.set('') } // it's empty", "{ l.set('/x') } // the items' end",
+		"{ l.set('/x/*') }", "{ l.set('a', 'b') }"] {
+		c := analyze(
+			v:    "${mark}\nstruct List {}\nfn (l List) add() { l.set('new) }\nfn (l List) clear() ${clear}\n"
+			html: '<p>x</p>'
+		)!
+		assert c.has_method('clear'), clear
+	}
+	// a raw string is no field, nor is a C one
+	lines := analyze(
+		v:    "${mark}\nstruct List {\n\tre string = 'a' +\n\t\tr'\\d+' + 'b'\n\tcs string = 'a' +\n\t\tc'x' + 'b'\n\tof map[string]int = {'a': 1}\n\tn int\n}"
+		html: '<p>{{ re }}</p>'
+	)!
+	assert lines.resolves_ref('cs') && !lines.resolves_ref('r') && !lines.resolves_ref('c')
+	assert lines.resolves_ref('of') && lines.resolves_ref('n')
+	// nor is what is commented out part of the struct
+	c := analyze(
+		v:    "${mark}\nstruct List {\n\tend string = '}' // a }\n\t// old int\n\tn int /* how\n\tmany */ size int\n}\n// fn (l List) gone() {}\nfn (l List) add() {}"
+		html: '<p @click="add">{{ size }}</p>'
+	)!
+	assert c.resolves_ref('end') && !c.resolves_ref('old')
+	assert c.has_method('add') && !c.has_method('gone')
 }
 
 fn test_template_refs_resolve_against_struct() {
@@ -140,7 +259,7 @@ fn test_class_bindings_become_toggle_and_classes_slots() {
 
 fn test_detects_child_composition() {
 	c := analyze(
-		v:    '@[component]\npub struct Page { vcsr.Component }'
+		v:    '@[vcsr.Component]\npub struct Page {}'
 		html: '<main><Button :label="ok" @click="noop" /></main>'
 		css:  ''
 	)!
@@ -160,7 +279,7 @@ fn test_single_route_component_stays_local() {
 // --- codegen for text parts, the shared lexer, and anchors -------------------
 
 const greet_v = '
-@[component]
+@[vcsr.Component]
 struct Greet {
 mut:
 	name vcsr.Signal[string] = signal("V")
@@ -204,7 +323,7 @@ fn test_compiles_with_stock_v_ignores_interpolation_and_escaped_dollar() {
 // --- review of #15: regressions (#18 #22 #23 #24 #30) ------------------------
 
 const kw_v = '
-@[component]
+@[vcsr.Component]
 struct Field {
 mut:
 	type  string = "text"
@@ -230,7 +349,7 @@ fn test_fields_named_like_soft_keywords_are_qualified() {
 fn test_format_specifiers_are_left_alone_by_codegen() {
 	// #23: `:.2f` is not a reference (and not rewritten when a field shares its letter)
 	src := analyze(
-		v:    '@[component]\nstruct Cart {\nmut:\n\tprice vcsr.Signal[f64] = signal(1.5)\n\tf int\n\tx int\n}'
+		v:    '@[vcsr.Component]\nstruct Cart {\nmut:\n\tprice vcsr.Signal[f64] = signal(1.5)\n\tf int\n\tx int\n}'
 		html: "<p>{{ '\${price:.2f} \${x:x}' }}</p>"
 	)!.codegen()!.source
 	assert src.contains("runtime.to_str('\${c.price.get():.2f} \${c.x:x}')")
@@ -253,7 +372,7 @@ fn test_literal_dollar_words_in_user_strings_still_compile_with_stock_v() {
 fn test_no_component_tag_survives_in_the_skeleton() {
 	// the COMPONENTS.md invariant (#18): the browser never sees `<Button>`
 	c := analyze(
-		v:    '@[component]\npub struct Page { vcsr.Component }'
+		v:    '@[vcsr.Component]\npub struct Page {}'
 		html: '<main><Link to="/">Home</Link><Button :label="ok" @click="noop" /><p>x</p></main>'
 	)!
 	assert c.tmpl.html == '<main><!----><!----><p>x</p></main>'
@@ -275,7 +394,7 @@ fn test_a_signal_is_read_unless_its_own_api_follows() {
 }
 
 const kw_member_v = '
-@[component]
+@[vcsr.Component]
 struct Nav {
 mut:
 	match vcsr.Signal[string] = signal("final")

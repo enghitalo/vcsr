@@ -47,7 +47,7 @@ styles in **separate files**, parsed by vcsr:
 
 ```
 counter/
-├── counter.v      # @[component] struct + signals + handlers (logic only)
+├── counter.v      # @[vcsr.Component] struct + signals + handlers (logic only)
 ├── counter.html   # the template: {{ count }}, @click="inc", @for/@if/@bind …
 └── counter.css    # scoped styles
 ```

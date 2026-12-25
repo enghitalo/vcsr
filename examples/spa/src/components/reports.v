@@ -6,7 +6,7 @@ module components
 import vcsr { Signal, signal }
 import vcsr.router
 import dom { fetch } // generated Web API binding
-import json
+import json2
 
 pub struct Report {
 pub:
@@ -15,9 +15,8 @@ pub:
 	total f64
 }
 
-@[component]
+@[vcsr.Component]
 pub struct Reports {
-	vcsr.Component
 mut:
 	report  Signal[?Report] = signal(?Report(none))
 	loading Signal[bool]    = signal(true)
@@ -36,7 +35,7 @@ fn (mut r Reports) load() {
 		r.loading.set(false)
 		return
 	}
-	report := json.decode(Report, resp.text()) or {
+	report := json2.decode[Report](resp.text()) or {
 		r.error.set('invalid response')
 		r.loading.set(false)
 		return

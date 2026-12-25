@@ -43,12 +43,12 @@ A component is up to three co-located files sharing a basename:
 
 ```
 counter/
-├── counter.v      # @[component] struct + state (signals) + handlers/lifecycle
+├── counter.v      # @[vcsr.Component] struct + state (signals) + handlers/lifecycle
 ├── counter.html   # the template (vcsr's HTML dialect)
 └── counter.css    # scoped styles (optional)
 ```
 
-- `counter.v` holds only **logic**: the `@[component]` struct, its signal
+- `counter.v` holds only **logic**: the `@[vcsr.Component]` struct, its signal
   fields, event handlers, and lifecycle hooks (`on_mount`, …). It does **not**
   contain `view()` or `style()` — vcsr generates those.
 - `counter.html` is the template. Identifiers in it resolve in the component's
@@ -56,9 +56,11 @@ counter/
   struct's `inc` method.
 - `counter.css` is plain CSS; vcsr scopes it to the component at build time.
 
-`@[component]` is an ordinary V struct attribute (no compiler support needed);
-vcsr discovers components by scanning sources for it, then pairs each with the
-same-basename `.html`/`.css`.
+`@[vcsr.Component]` is an ordinary V struct attribute, declared by the `vcsr`
+module (no compiler support needed); vcsr finds a component's struct by it, and
+pairs the file with the `.html`/`.css` of the same basename. `@[component]`, the
+name it had before, is still read, but V refuses an attribute that nothing
+declares.
 
 ## The template dialect (parsed by vcsr, not V)
 
@@ -125,7 +127,7 @@ Key properties the phase-04 spec pins down:
 ## Build flow
 
 ```sh
-vcsr build ./src --out dist     # 1) scan .v for @[component], pair with .html/.css
+vcsr build ./src --out dist     # 1) scan .v for @[vcsr.Component], pair with .html/.css
                                 # 2) parse templates/styles, type-check refs
                                 # 3) emit *.gen.v (plain V) + scoped app.css
                                 # 4) invoke stock `v` (v -cc clang → WASI SDK) to compile .v + .gen.v → wasm

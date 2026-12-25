@@ -3,7 +3,7 @@ module main
 
 import vcsr { Signal, signal }
 
-@[component]
+@[vcsr.Component]
 struct Panel {
 mut:
 	dark &Signal[bool]   = signal(false)

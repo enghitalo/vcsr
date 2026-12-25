@@ -11,9 +11,8 @@ pub mut:
 	done bool
 }
 
-@[component]
+@[vcsr.Component]
 pub struct TodoList {
-	vcsr.Component
 mut:
 	items   Signal[[]Todo] = signal([]Todo{})
 	draft   Signal[string] = signal('')

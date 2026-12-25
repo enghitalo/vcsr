@@ -1,7 +1,7 @@
 // Phase 04 — Component model: pair the file triplet, resolve refs, EMIT PLAIN V.
 //
 // A component is three co-located files sharing a basename — `name.v` (logic:
-// the @[component] struct + signal fields + handlers), `name.html` (template),
+// the @[vcsr.Component] struct + signal fields + handlers), `name.html` (template),
 // `name.css` (styles, optional). `analyze` is what vcsr does after reading them
 // off disk: it parses the logic file for the struct's name/fields/methods, the
 // template (phase 01 → 02 → 03), resolves the template's references against the
@@ -68,7 +68,7 @@ pub:
 @[params]
 pub struct AnalyzeInput {
 pub:
-	v    string // the logic file (.v): @[component] struct + handlers
+	v    string // the logic file (.v): @[vcsr.Component] struct + handlers
 	html string // the template file (.html)
 	css  string // the styles file (.css), optional
 }
@@ -613,17 +613,14 @@ pub fn decide_hoist(input HoistInput) HoistDecision {
 
 // --- logic-file parsing -----------------------------------------------------
 
-// parse_logic extracts the @[component] struct's name, fields, and method names
+// parse_logic extracts the component struct's name, fields, and method names
 // from the `.v` logic file. It is a focused scan, not a full V parser: enough to
 // resolve template references and emit codegen receivers.
-fn parse_logic(src string) !(string, []Field, []string) {
-	// Anchor on the @[component] attribute (which immediately precedes the
-	// struct) so a stray "struct" in a doc comment isn't picked up as the name.
-	anchor := index_of(src, '@[component]', 0)
-	start := if anchor >= 0 { anchor } else { 0 }
-	si := find_word_from(src, 'struct', start)
+fn parse_logic(source string) !(string, []Field, []string) {
+	src := code_only(source)
+	si := find_word_from(src, 'struct', component_mark(src))
 	if si < 0 {
-		return error('no @[component] struct found in logic file')
+		return error('no @[vcsr.Component] struct found in logic file')
 	}
 	mut j := si + 'struct'.len
 	for j < src.len && is_space(src[j]) {
@@ -675,7 +672,7 @@ fn parse_fields(body string) []Field {
 				continue
 			}
 		}
-		// embedded struct (`vcsr.Component`): a single token, no field name
+		// embedded struct (`Base`): a single token, no field name
 		if !line.contains(' ') && !line.contains('\t') {
 			continue
 		}
@@ -755,6 +752,9 @@ fn parse_methods(src string, struct_name string) []string {
 				}
 			}
 			k++
+		}
+		if k == src.len {
+			break // a `(` that nothing closes
 		}
 		recv := src[rec_start..k].trim_space() // e.g. `mut c Counter`
 		toks := recv.split(' ').filter(it.trim_space() != '')
