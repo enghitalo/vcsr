@@ -1,53 +1,28 @@
 # Example: serve-with-vanilla
 
-Serve a built vcsr bundle (`dist/`) with the
-[vanilla](https://github.com/enghitalo/vanilla) HTTP server.
-
-**Runs out of the box** — with no `dist/` of its own it builds the fixture app
-(from its committed `build/` wasm) and serves that:
+A server of your own for an app that vcsr built, with
+[vanilla](https://github.com/enghitalo/vanilla):
 
 ```sh
-v run examples/serve-with-vanilla/main.v        # → http://localhost:3000  (Ctrl-C to stop)
-curl -s -D- -o/dev/null http://localhost:3000/core.9f3a1c.wasm   # Content-Type: application/wasm
-
-# serve another app:
 vcsr build examples/counter --release
-VCSR_DIST=examples/counter/dist  v run examples/serve-with-vanilla/main.v
+v run examples/serve-with-vanilla examples/counter/dist     # http://localhost:3000
 ```
 
-It resolves the bundle in order: `$VCSR_DIST` → `./dist` → the fixture app, which
-it **builds on the fly** if its (generated, un-committed) `dist/` is absent. Needs
-`vanilla` on V's module path — `v install enghitalo.vanilla` (or
-`ln -s /path/to/vanilla ~/.vmodules/vanilla`).
+To see an app as it is, `vcsr serve <app>` does the same. This is for a server that has other
+things to answer beside the page: they go in the handler of [main.v](main.v), before the files.
 
-To serve an app as it is, `vcsr serve <app>` does the same. This is for a server of your
-own, with other routes beside the page.
+It needs vanilla on V's module path (`v install enghitalo.vanilla`).
 
-[main.v](main.v) is the whole integration: point `static_assets.new` at the
-`dist/` that `vcsr build` wrote, then call `assets.respond_into(req, mut out)`
-from vanilla's request handler. `vanilla.static_assets` handles the parts
-that are easy to get subtly wrong:
+`static_assets.new` reads the folder once and has each answer ready, and `respond_into` gives
+the one for a request. In them is what is easy to get wrong:
 
-- `*.wasm` → `Content-Type: application/wasm` (required for
-  `WebAssembly.instantiateStreaming`)
-- `Accept-Encoding: br`/`gzip` → serve the precompressed sibling +
-  `Content-Encoding` + `Vary: Accept-Encoding`
-- hashed assets → `Cache-Control: public, max-age=31536000, immutable`;
-  `index.html` → `no-cache`
-- unknown client route (e.g. `/reports/42`) → serve `index.html` (SPA fallback),
-  but asset-looking 404s stay 404
-- ETag/304, Range/206, HEAD, and `../` path-traversal refusal are built in
-- large bodies stream with zero-copy `sendfile(2)` via `respond_into`
+- `*.wasm` is `application/wasm`, or the browser does not compile it as it arrives;
+- the `.br` or the `.gz` beside a file goes to a browser that takes it;
+- a file with a hash in its name is kept for good, and the page is asked for each time, so a
+  new build shows at once;
+- an address of the app (`/recipes/7`) is the page, and a file that is not there is a 404;
+- a file that did not change is a 304, a part of one is a 206, and `../` leads nowhere;
+- a large file goes from the disk to the network with no copy (`sendfile`).
 
-> This module landed in vanilla as
-> [issue #19](https://github.com/enghitalo/vanilla/issues/19) (commit
-> [50df944](https://github.com/enghitalo/vanilla/commit/50df94495be7bad95dc5cbc6e6be7fe53dd7fcb7));
-> the integration is documented in
-> [docs/VANILLA-STATIC-ASSETS.md](../../docs/VANILLA-STATIC-ASSETS.md). vcsr's job
-> ends at emitting a `dist/` whose filenames and `.br`/`.gz` siblings match what
-> the module expects — it ships no server of its own.
-
-The response logic is pure (request bytes → response bytes) and lives in vanilla,
-which tests it without a socket. vcsr's side — that the emitted `dist/` is
-servable — is pinned by the phase-09 spec in
-[../../tests/phase_09_vanilla_manifest_test.v](../../tests/phase_09_vanilla_manifest_test.v).
+vanilla has the tests of that. That the files of vcsr are what it takes them for is in
+[phase 09](../../tests/phase_09_vanilla_manifest_test.v), and `make test` compiles this example.

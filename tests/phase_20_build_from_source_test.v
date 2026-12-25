@@ -1,9 +1,9 @@
-// Phase 20 — `vcsr build` from components (component/entry.v, toolchain/, bundle/, serve/).
+// Phase 20 — `vcsr build` from components (component/entry.v, toolchain/, bundle/).
 //
 // An app is a folder: src/ has its components and other V, and that is enough. What `vcsr
 // build` finds out by itself comes first: the component that the page starts with, the V that
 // puts it there, what the page calls. Then what it compiles, for those who have a wasi-sdk
-// (the tests that need it say so and stop), and the page and the server around it.
+// (the tests that need it say so and stop). What it writes is in phases 08 and 09.
 //
 //   v -enable-globals test tests/phase_20_build_from_source_test.v
 module main
@@ -11,7 +11,6 @@ module main
 import os
 import vcsr.bundle { Bundle }
 import vcsr.component { Component }
-import vcsr.serve
 import vcsr.toolchain
 
 // what a test writes goes in a folder of its own, under one that goes away in the end
@@ -132,7 +131,6 @@ fn test_the_entry_exports_a_boot_that_mounts_the_component() {
 	comps := parts(app('entry', hello))
 	entry := comps[0].entry(false)!
 	assert entry.filename == 'entry.gen_d_wasm_browser.v'
-	assert entry.compiles_with_stock_v
 	assert entry.source.contains("module main
 
 import vcsr.runtime
@@ -241,92 +239,7 @@ fn test_an_app_that_exports_a_boot_starts_the_page_itself() {
 	assert start_error(src, comps, 'Nope') == '${src}: there is no component Nope, but Hello'
 }
 
-// --- the page, of an app that comes with its module ---------------------------
-
-// comes_with is an app with a module that does nothing, and the files given.
-fn comes_with(name string, files map[string]string) string {
-	dir := app(name, files)
-	put(dir, 'build/core.wasm', '\0asm\x01\0\0\0')
-	return dir
-}
-
-fn page(dir string) string {
-	return bundle.build(dir) or { return err.msg() }.text('index.html') or { err.msg() }
-}
-
-fn test_the_default_page_has_the_title_and_the_place_of_the_app() {
-	plain := page(comes_with('page-plain', {}))
-	assert plain.contains('<title>page-plain</title>') && plain.contains('<div id="app"></div>')
-	named := page(comes_with('page-named', {
-		'app.json': '{"name": "Salt & <b>Pepper</b>"}'
-	}))
-	assert named.contains('<title>Salt &amp; &lt;b>Pepper&lt;/b></title>') || named.contains('<title>Salt &amp; &lt;b&gt;Pepper&lt;/b&gt;</title>')
-}
-
-fn test_a_page_of_its_own_gets_the_tags_at_the_end_of_its_head() {
-	dir := comes_with('page-own', {
-		'index.html': '<!doctype html>\n<!-- a --><!-- </head> -->\n<HEAD>\n  <title>mine</title>\n </HEAD>\n<body><b id=app>…</b></body>\n'
-	})
-	b := bundle.build(dir)!
-	core, js := b.find('core.*.wasm')!.name, b.find('app.*.js')!.name
-	assert b.text('index.html')! == '<!doctype html>\n<!-- a --><!-- </head> -->\n<HEAD>\n  <title>mine</title>
-  <link rel="preload" href="/${core}" as="fetch" type="application/wasm" crossorigin>
-  <script type="module" src="/${js}"></script>
- </HEAD>\n<body><b id=app>…</b></body>\n'
-	assert b.text(js)!.ends_with("\nboot(new URL('${core}', import.meta.url));\n")
-	put(dir, 'index.html', '<head><title>x</title></head><body></body>')
-	assert page(dir).contains('<title>x</title>  <link rel="preload"')
-	put(dir, 'index.html', '<!-- </head> --><body></body>')
-	assert page(dir) == '${dir}/index.html: the tags that load the app go before </head>, and there is none'
-	put(dir, 'index.html', '<!-- </head>')
-	assert page(dir) == '${dir}/index.html: the tags that load the app go before </head>, and there is none'
-}
-
-fn test_an_app_that_comes_with_its_module_can_bring_what_loads_it() {
-	b := bundle.build(comes_with('own-loader', {
-		'src/loader.js': "load('__CORE_WASM__')"
-	}))!
-	assert b.text(b.find('app.*.js')!.name)! == "load('/${b.find('core.*.wasm')!.name}')"
-}
-
-fn test_an_app_that_comes_with_its_modules_has_one_for_each_lazy_route() {
-	dir := comes_with('own-chunks', {
-		'app.json': '{"routes": [{"path": "/", "component": "Home"}, {"path": "/a/:id/b", "component": "B", "lazy": true}]}'
-	})
-	put(dir, 'build/route-a-id-b.wasm', '\0asm\x01\0\0\0')
-	b := bundle.build(dir)!
-	assert b.has(b.find('route-a-id-b.*.wasm')!.name)
-	assert b.meta.prefetch_routes == ['a-id-b'] && b.meta.warnings.len == 0
-}
-
-fn test_a_build_removes_what_the_one_before_left_and_nothing_else() {
-	dir := comes_with('stale', {
-		'src/styles.css': 'p { color: red }'
-	})
-	first := bundle.build(dir, release: true)!
-	for name in ['mine.txt', 'core.js', 'core.notes.md', 'photo.abcdef.png'] {
-		put(dir, 'dist/${name}', 'of the user')
-	}
-	put(dir, 'dist/route-old.abcdef.wasm', 'of a build before')
-	put(dir, 'src/styles.css', 'p { color: blue }')
-	second := bundle.build(dir)!
-	mut expected := second.names()
-	expected << ['mine.txt', 'core.js', 'core.notes.md', 'photo.abcdef.png']
-	assert os.ls('${dir}/dist')!.sorted() == expected.sorted()
-	assert first.has(first.find('app.*.css')!.name + '.br') && !second.has(second.find('app.*.css')!.name + '.br')
-}
-
-fn test_a_release_with_no_node_has_no_br_and_says_so() {
-	dir := comes_with('no-node', {})
-	path := os.getenv('PATH')
-	os.setenv('PATH', dir, true)
-	b := bundle.build(dir, release: true)!
-	os.setenv('PATH', path, true)
-	assert b.meta.warnings.len == 1 && b.meta.warnings[0].starts_with('only .gz files, no .br, ')
-	assert b.meta.wasm_opt_level == '' && !b.meta.names_stripped // the module is not of this build
-	assert b.has(b.find('core.*.wasm')!.name + '.gz') && !b.has(b.find('core.*.wasm')!.name + '.br')
-	assert os.exists('${dir}/dist/index.html')
-}
+// --- what is compiled ----------------------------------------------------------
 
 fn test_what_is_not_an_app_says_where_one_is() {
 	dir := app('nothing', hello)
@@ -340,56 +253,17 @@ fn test_what_is_not_an_app_says_where_one_is() {
 	assert build_error(dir).starts_with('${dir}/app.json: ')
 }
 
-// --- the server ----------------------------------------------------------------
-
-fn get(mut site serve.Site, path string) string {
-	mut out := []u8{}
-	site.respond('GET ${path} HTTP/1.1\r\nHost: x\r\n\r\n'.bytes(), mut out) or { panic(err) }
-	return out.bytestr()
-}
-
-fn test_the_server_takes_up_a_new_build() {
-	dir := comes_with('served', {
-		'src/styles.css': 'p { color: red }'
-	})
-	old := bundle.build(dir)!.find('app.*.css')!.name
-	mut site := serve.site('${dir}/dist')!
-	assert get(mut site, '/${old}').ends_with('p { color: red }')
-	put(dir, 'src/styles.css', 'p { color: blue }')
-	new := bundle.build(dir)!.find('app.*.css')!.name
-	assert new != old
-	assert get(mut site, '/').contains(new)
-	assert get(mut site, '/${new}').ends_with('p { color: blue }')
-	assert get(mut site, '/${old}').starts_with('HTTP/1.1 404')
-	// also when only the page is another
-	put(dir, 'index.html', '<head><title>mine</title></head><p id="app"></p>')
-	bundle.build(dir)!
-	assert get(mut site, '/').contains('<title>mine</title>')
-	// with the same page nothing is read again: a build may be half way through its files
-	os.rm('${dir}/dist/${new}')!
-	assert get(mut site, '/${new}').ends_with('p { color: blue }')
-	// a folder that no build wrote, and one that is not there
-	put(dir, 'files/a.txt', 'just a file')
-	mut files := serve.site('${dir}/files')!
-	assert get(mut files, '/a.txt').ends_with('just a file')
-	serve.site('${dir}/nope') or { return }
-	assert false, 'a site with no folder'
-}
-
-// --- what is compiled ----------------------------------------------------------
-
 // can_compile reports whether there is a wasi-sdk, and says so if there is none.
 fn can_compile(what string) bool {
-	sdk := os.getenv_opt('WASI_SDK') or { '/opt/wasi-sdk' }
-	if os.exists(os.join_path(sdk, 'bin', 'clang')) {
-		return true
+	toolchain.wasi_sdk() or {
+		eprintln('${what}: skipped, ${err.msg()}')
+		return false
 	}
-	eprintln('${what}: not checked, there is no wasi-sdk at ${sdk}')
-	return false
+	return true
 }
 
 fn holds(b Bundle, text string) bool {
-	return b.text(b.find('core.*.wasm') or { panic(err) }.name) or { panic(err) }.contains(text)
+	return b.text(b.find('core.*.wasm') or { panic(err) }) or { panic(err) }.contains(text)
 }
 
 fn test_a_folder_of_components_is_all_it_takes() {
@@ -405,24 +279,17 @@ fn test_a_folder_of_components_is_all_it_takes() {
 	os.setenv('VMODULES', dir, true)
 	quick := bundle.build(dir)!
 	os.setenv('VMODULES', modules, true)
-	assert quick.meta.root == 'Hello' && quick.meta.wasm_opt_level == 'O0'
-		&& !quick.meta.names_stripped
-	assert quick.names().len == 4 && quick.meta.warnings.len == 0 // core, app.js, the page and the manifest
+	assert quick.root == 'Hello' && quick.warnings.len == 0
+	assert quick.names().len == 4 // core, app.js, the page and the manifest
 	core := quick.find('core.*.wasm')!
-	assert core.imports_module('env') && core.imports_module('wasi_snapshot_preview1')
-	assert os.read_bytes('${dir}/dist/${core.name}')! == quick.bytes(core.name)!
 	assert holds(quick, 'Hello__view')
 	// a release is smaller, has no names of functions, and comes compressed
-	put(dir, 'index.html', '<head></head><main id=app></main>')
-	put(dir, 'src/loader.js', 'a file of the app, and not what loads it')
 	small := bundle.build(dir, release: true)!
-	assert small.text(small.find('app.*.js')!.name)!.contains('export async function boot(')
-	assert small.meta.wasm_opt_level == 'Oz' && small.meta.names_stripped
 	assert !holds(small, 'Hello__view')
-	name := small.find('core.*.wasm')!.name
-	assert small.bytes(name)!.len < quick.bytes(core.name)!.len
+	name := small.find('core.*.wasm')!
+	assert small.bytes(name)!.len < quick.bytes(core)!.len
 	assert small.bytes(name + '.gz')!.len < small.bytes(name)!.len
-	assert !os.exists('${dir}/dist/${core.name}')
+	assert !os.exists('${dir}/dist/${core}')
 	// the page can call what the app exports, and what nothing uses is not there
 	for called in ['_vinit', 'boot', 'refresh', 'more', 'memory', '__indirect_function_table'] {
 		assert holds(small, [u8(called.len)].bytestr() + called), called
@@ -439,12 +306,10 @@ fn test_the_pages_of_an_app_are_all_in_its_one_module() {
 	dir := app('pages', hello)
 	put(dir, 'src/bye.v', component_v('Bye', ''))
 	put(dir, 'src/bye.html', '<p>bye</p>')
-	put(dir, 'app.json', '{"routes": [{"path": "/", "component": "Hello"}, {"path": "/bye", "component": "Bye", "lazy": true}]}')
+	put(dir, 'app.json', '{"routes": [{"path": "/", "component": "Hello"}, {"path": "/bye", "component": "Bye"}]}')
 	b := bundle.build(dir)!
-	assert b.meta.root == 'Routes' && b.names().len == 4
+	assert b.root == 'Routes' && b.names().len == 4
 	assert holds(b, 'Hello__view') && holds(b, 'Bye__view')
-	assert b.meta.prefetch_routes.len == 0
-	assert b.meta.warnings == ['"lazy" in app.json does nothing yet: every page is in the one module']
 }
 
 fn test_what_is_missing_when_there_is_no_wasi_sdk() {
@@ -452,12 +317,14 @@ fn test_what_is_missing_when_there_is_no_wasi_sdk() {
 	sdk := os.getenv_opt('WASI_SDK')
 	os.setenv('WASI_SDK', dir, true)
 	err := build_error(dir)
+	put(dir, 'bin/clang', 'a clang alone, with no C library for wasm')
+	half := build_error(dir)
 	if path := sdk {
 		os.setenv('WASI_SDK', path, true)
 	} else {
 		os.unsetenv('WASI_SDK')
 	}
-	assert err.starts_with('there is no wasi-sdk at ${dir}: get one from https://')
+	assert err.starts_with('there is no wasi-sdk at ${dir}: get one from https://') && half == err
 }
 
 // V 0.5.3 has no closures that capture in the browser, and a newer V has
@@ -488,8 +355,5 @@ fn test_an_error_leaves_the_page_that_was_there() {
 	put(dir, 'src/more.v', 'module main\n\nfn more() int {\n\treturn missing\n}\n')
 	err := build_error(dir)
 	assert err.starts_with('V failed:\n') && err.contains('more.v:4') && err.contains('missing')
-	os.rm('${dir}/src/more.v')!
-	put(dir, 'index.html', '<head></head><body><p id="apple"></p><p id=apple></p></body>')
-	assert build_error(dir) == '${dir}/index.html: the app goes in the element with id="app", and there is none'
 	assert os.ls('${dir}/dist')!.sorted() == before
 }

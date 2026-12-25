@@ -12,7 +12,7 @@ tiny JS FFI substrate and demonstrates both:
 - **`fetch` (async, portable callback model — no JSPI):** `fetch_start` returns
   immediately; when the real fetch resolves, the host writes the body into wasm
   linear memory and calls the wasm callback back **via `__indirect_function_table`**
-  (the same shared-table mechanism phase 07 specifies for cross-chunk closures).
+  (as an event of the page calls a module of vcsr, see [WASM-ABI.md](../../WASM-ABI.md)).
 
 ## Run
 

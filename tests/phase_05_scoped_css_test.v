@@ -1,6 +1,5 @@
 // Phase 05 — component styles: css.scope (attribute scoping, a tokenizer that
-// copies declarations verbatim, at-rules, nesting, errors with line:col) and
-// css.bundle (one app sheet, deduped without reordering the cascade).
+// copies declarations verbatim, at-rules, nesting, errors with line:col).
 module main
 
 import vcsr.css
@@ -8,7 +7,7 @@ import vcsr.css
 const a = css.scope_attr('Card')
 
 fn sc(src string) string {
-	return css.scope('Card', src) or { panic(err) }.css
+	return css.scope('Card', src) or { panic(err) }
 }
 
 fn test_scopes_last_compound_before_pseudos() {
@@ -56,19 +55,8 @@ fn test_tree_shaking_by_used_classes() {
 	out := css.scope('Card',
 		'.used { a: 1 } .dead { b: 2 } .dark .used { c: 3 } p { d: 4 } .used.dead { e: 5 }',
 		used_classes: ['used']
-	)!.css
+	)!
 	assert out == '.used[${a}]{a: 1}.dark .used[${a}]{c: 3}p[${a}]{d: 4}'
-}
-
-fn test_bundle_dedupes_cascade_safely() {
-	x := css.scope('A', '.a { color: red } .b { color: blue } .a { color: red }')!
-	sheet := css.bundle([x])
-	ax := css.scope_attr('A')
-	// the EARLIER duplicate goes: `class="a b"` stays red, exactly as before
-	assert sheet.text == '.b[${ax}]{color: blue}.a[${ax}]{color: red}'
-	y := css.scope('B', '@media print { .p { x: 1 } } @media print { .q { y: 2 } }')!
-	assert css.bundle([y]).text.contains('@media print{.p[') // contexts re-open correctly
-	assert sheet.filename == 'app.css'
 }
 
 fn test_two_components_get_different_attrs() {
@@ -121,14 +109,6 @@ fn test_tree_shaking_reads_escaped_and_non_ascii_class_names() {
 			'café',
 			'w-1/2',
 		]
-	)!.css
+	)!
 	assert out == '.sm\\:p-2[${a}]{x: 1}.café[${a}]{y: 2}.w-1\\/2[${a}]{z: 3}'
-}
-
-fn test_bundle_hoists_imports_and_keeps_layer_statements() {
-	x := css.scope('A', '@charset "utf-8"; @layer base, theme; @layer theme { .c { color: red } }')!
-	y := css.scope('B', '@charset "utf-8"; @import url("b.css"); @layer base, theme; .d { e: 1 }')!
-	out := css.bundle([x, y]).text
-	assert out.starts_with('@charset "utf-8";@import url("b.css");@layer base, theme;@layer theme{')
-	assert out.count('@layer base, theme;') == 2 // each sheet's layer order stays in front of its rules
 }

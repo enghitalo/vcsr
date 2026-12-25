@@ -13,17 +13,11 @@
 // of its slot bindings on unmount instead of leaking them onto long-lived
 // signals (an unbounded memory + CPU leak otherwise).
 //
-// CLOSURE-FREE BY CONSTRUCTION (so it runs on wasm). An effect is a TOP-LEVEL
-// function + a context pointer — never a capturing closure. V 0.5.3 makes those
-// (`fn [x] () {...}`) with machine code that it writes at run time, which wasm
-// forbids: such a closure validates but TRAPS when called (`table index is out of
-// bounds`). A newer V has room for 256 of each type on wasm, and nothing gives one
-// back, so a page would run out of them. So the primitives codegen targets —
-// `effect_ctx`/`effect_handle_ctx` and the per-signal detach — take an explicit
-// `voidptr` context and a top-level `fn`, which lower to plain function-table
-// indices that run everywhere. (`effect`/`effect_handle` keep the ergonomic
-// closure form for hand-written NATIVE code and tests; they box the closure and
-// are not wasm-portable.) See docs/WASM-PATHS-ANALYSIS.md §2.1.
+// An effect is a TOP-LEVEL function and a pointer to what it works on, never a closure
+// (`fn [x] () {...}`): V 0.5.3 makes a closure with machine code that it writes at run
+// time, which wasm forbids, so calling one traps in the browser. A newer V has room for
+// 256 of each type there, and nothing gives one back, so a page would run out of them.
+// See docs/WASM-PATHS-ANALYSIS.md §2.1.
 //
 // The "currently running effect" is a global stack — vcsr targets a
 // single-threaded wasm guest, so this needs `-enable-globals` (natural for the
@@ -39,14 +33,6 @@ struct Cleanup {
 	detach fn (sig voidptr, e &Effect) = unsafe { nil }
 }
 
-// ClosureBox keeps a closure alive behind the closure-FREE Effect.action ABI, so
-// the ergonomic `effect`/`effect_handle` (native-only) still work. The typed
-// reference on Effect (`box`) keeps the GC from collecting it.
-@[heap]
-struct ClosureBox {
-	f fn () = unsafe { nil }
-}
-
 // Effect is a reactive computation re-run whenever a signal it read changes.
 // `action(ctx)` is a top-level fn + its context (no captures — see the module
 // doc). It remembers how to detach from its current dependencies (one Cleanup per
@@ -58,7 +44,6 @@ mut:
 	order    u64 // when it runs among the effects one write triggers (see new_effect)
 	action   fn (ctx voidptr) = unsafe { nil }
 	ctx      voidptr
-	box      &ClosureBox = unsafe { nil } // set only by the closure-API conveniences
 	cleanups []Cleanup // detach records for the signals subscribed on the last run
 	disposed bool
 	stopped  bool // it never settles: the current flush runs it no more
@@ -255,20 +240,31 @@ pub fn (s &Signal[T]) update(f fn (T) T) {
 	s.set(f(s.val))
 }
 
-// new_effect makes an effect that has not run yet. `base` is 0, or view_order.
-fn new_effect(base u64, action fn (ctx voidptr), ctx voidptr, box &ClosureBox) &Effect {
+// effect_ctx runs `action(ctx)` right away, tracking the signals it reads, and again whenever
+// one of them changes. Whoever owns the effect disposes it when it is over (see dispose).
+pub fn effect_ctx(action fn (ctx voidptr), ctx voidptr) &Effect {
+	return new_effect(0, action, ctx)
+}
+
+// view_effect_ctx is effect_ctx for what patches the page (what the runtime binds a slot with):
+// it runs after the effects that compute state.
+pub fn view_effect_ctx(action fn (ctx voidptr), ctx voidptr) &Effect {
+	return new_effect(view_order, action, ctx)
+}
+
+fn new_effect(base u64, action fn (ctx voidptr), ctx voidptr) &Effect {
 	vcsr_effect_count++
 	of_view := vcsr_collected != unsafe { nil } && base == 0
-	e := &Effect{
+	mut e := &Effect{
 		order:  if of_view { view_order } else { base } + vcsr_effect_count
 		action: action
 		ctx:    ctx
-		box:    box
 	}
 	if of_view {
 		mut into := unsafe { vcsr_collected }
 		into << e
 	}
+	start(mut e)
 	return e
 }
 
@@ -280,74 +276,6 @@ pub fn effects_into(mut effects []&Effect, run fn (ctx voidptr), ctx voidptr) {
 	vcsr_collected = unsafe { &effects }
 	run(ctx)
 	vcsr_collected = unsafe { nil }
-}
-
-// --- effects: closure-free (codegen target) ---------------------------------
-
-// effect_ctx runs `action(ctx)` immediately, tracking the signals it reads, and
-// re-runs it whenever any of them changes. `action` is a top-level fn and `ctx`
-// its context — closure-free, so it runs on wasm. Use effect_handle_ctx to get a
-// disposable handle.
-pub fn effect_ctx(action fn (ctx voidptr), ctx voidptr) {
-	mut e := new_effect(0, action, ctx, unsafe { nil })
-	start(mut e)
-}
-
-// effect_handle_ctx is effect_ctx that returns the &Effect, so an owner (a
-// component instance) can dispose it on unmount — see (mut Effect) dispose.
-pub fn effect_handle_ctx(action fn (ctx voidptr), ctx voidptr) &Effect {
-	mut e := new_effect(0, action, ctx, unsafe { nil })
-	start(mut e)
-	return e
-}
-
-// view_effect_ctx is effect_handle_ctx for an effect that patches the page (what
-// the runtime binds a slot with): it runs after the effects that compute state.
-pub fn view_effect_ctx(action fn (ctx voidptr), ctx voidptr) &Effect {
-	mut e := new_effect(view_order, action, ctx, unsafe { nil })
-	start(mut e)
-	return e
-}
-
-// --- effects: closure convenience (NATIVE only — boxes a closure) -----------
-
-// effect runs `f` immediately, tracking the signals it reads, and re-runs it on
-// change. ERGONOMIC NATIVE FORM: `f` may capture, so it is NOT wasm-portable
-// (a captured closure traps on wasm — see the module doc). Codegen emits
-// effect_ctx instead; use this for hand-written components/tests/SSR.
-pub fn effect(f fn ()) {
-	mut box := &ClosureBox{
-		f: f
-	}
-	mut e := new_effect(0, run_closure_box, voidptr(box), box)
-	start(mut e)
-}
-
-// effect_handle is effect() that returns the &Effect for disposal. Same native-only
-// caveat as effect().
-pub fn effect_handle(f fn ()) &Effect {
-	mut box := &ClosureBox{
-		f: f
-	}
-	mut e := new_effect(0, run_closure_box, voidptr(box), box)
-	start(mut e)
-	return e
-}
-
-// view_effect is effect_handle for an effect that patches the page.
-pub fn view_effect(f fn ()) &Effect {
-	mut box := &ClosureBox{
-		f: f
-	}
-	mut e := new_effect(view_order, run_closure_box, voidptr(box), box)
-	start(mut e)
-	return e
-}
-
-// run_closure_box is the top-level action that runs a boxed closure.
-fn run_closure_box(ctx voidptr) {
-	b := unsafe { &ClosureBox(ctx) }
-	b.f()
 }
 
 // start gives a new effect its first run, right away. What that run writes is

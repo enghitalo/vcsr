@@ -1,16 +1,8 @@
-// Phase 12 — the runtime's reactive core (vcsr.runtime, slice 1: signals).
-//
-// The generated view() binds each template slot to a closure that reads signals;
-// a write must re-run exactly the effects (slot updates) that read it. These pin
-// that fine-grained behavior, tested directly (no browser/DOM needed).
-//
-// `signal()` returns a heap `&Signal`, so a closure capturing it (V captures by
-// value) shares the same instance — exactly how the generated binds capture it.
-// The effect stack is a global, so run with:
-//   v -enable-globals test tests/phase_12_runtime_signals_test.v
+// Phase 12 — the signals: a write runs again exactly the effects that read what it
+// writes. Tested on their own, with no page.
 module main
 
-import vcsr { Signal, effect, effect_ctx, effect_handle, effect_handle_ctx, signal, untrack_begin, untrack_end, view_effect_ctx }
+import vcsr { Signal, effect_ctx, signal, untrack_begin, untrack_end, view_effect_ctx }
 
 fn test_get_set_update() {
 	mut s := signal(10)
@@ -23,96 +15,13 @@ fn test_get_set_update() {
 	assert s.get() == 43
 }
 
-fn test_effect_runs_immediately_and_on_change() {
-	// A derived signal stands in for a slot's text binding: the effect reads
-	// `count` and writes `doubled`; a write to count must re-run it.
-	mut count := signal(2)
-	mut doubled := signal(0)
-	effect(fn [mut count, mut doubled] () {
-		doubled.set(count.get() * 2)
-	})
-	assert doubled.peek() == 4 // ran once on creation
-	count.set(5)
-	assert doubled.peek() == 10 // re-ran on the write it depends on
-	count.set(7)
-	assert doubled.peek() == 14
-}
-
-fn test_effect_only_reruns_for_signals_it_read() {
-	mut a := signal(1)
-	mut b := signal(100)
-	mut mirror := signal(0)
-	effect(fn [mut a, mut mirror] () {
-		mirror.set(a.get())
-	})
-	assert mirror.peek() == 1
-	b.set(200) // b has no subscriber → must NOT re-run the effect that reads `a`
-	assert mirror.peek() == 1
-	a.set(2)
-	assert mirror.peek() == 2
-}
-
-fn test_peek_does_not_subscribe() {
-	mut s := signal(3)
-	mut mirror := signal(0)
-	effect(fn [mut s, mut mirror] () {
-		mirror.set(s.peek()) // peek must NOT create a dependency
-	})
-	assert mirror.peek() == 3
-	s.set(9)
-	assert mirror.peek() == 3 // unchanged: peek didn't subscribe
-}
-
 fn test_string_signal() {
 	mut name := signal('a')
 	name.set('b')
 	assert name.get() == 'b'
 }
 
-// A branchy effect (think an @if-guarded slot) must drop a dependency it stops
-// reading — otherwise it re-fires on writes it no longer cares about.
-fn test_stale_dependencies_are_dropped() {
-	mut cond := signal(true)
-	mut a := signal(1)
-	mut runs := signal(0)
-	effect(fn [mut cond, mut a, mut runs] () {
-		if cond.get() {
-			a.get() // a dependency only while cond is true
-		}
-		runs.update(fn (x int) int {
-			return x + 1
-		})
-	})
-	assert runs.peek() == 1
-	a.set(2) // read this run → re-runs
-	assert runs.peek() == 2
-	cond.set(false) // re-runs; this run no longer reads `a`
-	assert runs.peek() == 3
-	a.set(3) // `a` is no longer a dependency → must NOT re-run
-	assert runs.peek() == 3
-}
-
-// An owned effect can be disposed: after dispose it detaches and never re-runs
-// (this is how a component instance releases its slot bindings on unmount).
-fn test_dispose_detaches_effect() {
-	mut s := signal(0)
-	mut runs := signal(0)
-	mut e := effect_handle(fn [mut s, mut runs] () {
-		s.get()
-		runs.update(fn (x int) int {
-			return x + 1
-		})
-	})
-	assert runs.peek() == 1
-	s.set(1)
-	assert runs.peek() == 2
-	e.dispose()
-	s.set(2) // disposed → must NOT re-run
-	assert runs.peek() == 2
-}
-
-// --- untracked regions (what an @if / @for block builds its rows in) ---------
-
+// Probe is what the effects of these tests read, write and count.
 @[heap]
 struct Probe {
 mut:
@@ -130,6 +39,69 @@ fn probe() &Probe {
 	}
 }
 
+fn doubles_a_into_b(ctx voidptr) {
+	mut p := unsafe { &Probe(ctx) }
+	p.b.set(p.a.get() * 2)
+	p.runs++
+}
+
+fn test_an_effect_runs_right_away_and_on_change() {
+	mut p := probe()
+	effect_ctx(doubles_a_into_b, voidptr(p))
+	assert p.runs == 1 && p.b.peek() == 2
+	p.a.set(5)
+	assert p.runs == 2 && p.b.peek() == 10
+	p.b.set(0) // it only writes b
+	assert p.runs == 2 && p.b.peek() == 0
+}
+
+fn peeks_a(ctx voidptr) {
+	mut p := unsafe { &Probe(ctx) }
+	p.a.peek()
+	p.runs++
+}
+
+fn test_peek_does_not_subscribe() {
+	mut p := probe()
+	effect_ctx(peeks_a, voidptr(p))
+	p.a.set(9)
+	assert p.runs == 1
+}
+
+fn reads_b_while_a_is_1(ctx voidptr) {
+	mut p := unsafe { &Probe(ctx) }
+	if p.a.get() == 1 {
+		p.b.get()
+	}
+	p.runs++
+}
+
+// what an effect stops reading (think of an @if) does not run it any more
+fn test_a_run_forgets_what_the_one_before_it_read() {
+	mut p := probe()
+	effect_ctx(reads_b_while_a_is_1, voidptr(p))
+	p.b.set(11)
+	assert p.runs == 2
+	p.a.set(2)
+	assert p.runs == 3
+	p.b.set(12)
+	assert p.runs == 3
+	assert p.b.subscriber_count() == 0
+}
+
+// what a view that leaves the page does with its effects
+fn test_an_effect_disposed_runs_no_more() {
+	mut p := probe()
+	mut e := effect_ctx(reads_b_while_a_is_1, voidptr(p))
+	e.dispose()
+	p.a.set(2)
+	p.b.set(12)
+	assert p.runs == 1
+	assert p.a.subscriber_count() == 0 && p.b.subscriber_count() == 0
+}
+
+// --- untracked regions (what an @if / @for block builds its rows in) ---------
+
 fn reads_b_untracked(ctx voidptr) {
 	mut p := unsafe { &Probe(ctx) }
 	p.a.get()
@@ -142,7 +114,7 @@ fn reads_b_untracked(ctx voidptr) {
 // a read between untrack_begin() and untrack_end() is not a dependency
 fn test_untracked_read_does_not_subscribe() {
 	mut p := probe()
-	effect_handle_ctx(reads_b_untracked, voidptr(p))
+	effect_ctx(reads_b_untracked, voidptr(p))
 	assert p.runs == 1
 	assert p.a.subscriber_count() == 1
 	assert p.b.subscriber_count() == 0
@@ -166,7 +138,7 @@ fn makes_inner_untracked(ctx voidptr) {
 		p.inner.dispose()
 	}
 	untrack_begin()
-	p.inner = effect_handle_ctx(reads_b, ctx)
+	p.inner = effect_ctx(reads_b, ctx)
 	p.b.get() // after the inner run: still untracked for the outer effect
 	untrack_end()
 	p.runs++
@@ -176,7 +148,7 @@ fn makes_inner_untracked(ctx voidptr) {
 // reads (a row's bindings stay live), and the outer effect still tracks none
 fn test_effect_created_in_untracked_region_tracks_its_own_reads() {
 	mut p := probe()
-	effect_handle_ctx(makes_inner_untracked, voidptr(p))
+	effect_ctx(makes_inner_untracked, voidptr(p))
 	assert p.runs == 1
 	assert p.inner_runs == 1
 	assert p.b.subscriber_count() == 1 // the inner effect only
@@ -204,8 +176,8 @@ fn returns_inside_region(ctx voidptr) {
 // a region an effect leaves open ends with that run, so later reads track
 fn test_region_left_open_ends_with_the_run() {
 	mut p := probe()
-	effect_handle_ctx(returns_inside_region, voidptr(p))
-	effect_handle_ctx(reads_b, voidptr(p))
+	effect_ctx(returns_inside_region, voidptr(p))
+	effect_ctx(reads_b, voidptr(p))
 	assert p.b.subscriber_count() == 1
 	p.a.set(2)
 	assert p.runs == 2
@@ -225,7 +197,7 @@ fn disposes_itself_then_reads(ctx voidptr) {
 // the row) leaves no subscription behind: nothing would ever detach it
 fn test_effect_disposed_mid_run_subscribes_to_nothing() {
 	mut p := probe()
-	p.inner = effect_handle_ctx(disposes_itself_then_reads, voidptr(p))
+	p.inner = effect_ctx(disposes_itself_then_reads, voidptr(p))
 	assert p.a.subscriber_count() == 1
 	p.a.set(2)
 	assert p.runs == 2
@@ -263,7 +235,7 @@ fn test_effect_triggered_by_its_own_run_runs_again_after_it() {
 		n:    signal(0)
 		stop: 2
 	}
-	effect_handle_ctx(sets_what_it_reads, voidptr(t))
+	effect_ctx(sets_what_it_reads, voidptr(t))
 	assert t.log == ['start 0', 'end 0', 'start 1', 'end 1', 'start 2', 'end 2']
 	t.log = []
 	t.n.set(5)
@@ -277,7 +249,7 @@ fn test_effect_that_never_settles_is_stopped() {
 		n:    signal(0)
 		stop: 1_000_000
 	}
-	effect_handle_ctx(sets_what_it_reads, voidptr(t))
+	effect_ctx(sets_what_it_reads, voidptr(t))
 	assert t.log.len == 2 * 1001 // the first run and 1000 more, then it is stopped
 	assert t.n.peek() == 1001
 	t.log = []
@@ -320,9 +292,9 @@ fn test_a_write_inside_an_effect_keeps_the_order() {
 		a: signal(1)
 		b: signal(0)
 	}
-	effect_handle_ctx(first_writes_b, voidptr(o))
-	effect_handle_ctx(second_reads_a, voidptr(o))
-	effect_handle_ctx(third_reads_both, voidptr(o))
+	effect_ctx(first_writes_b, voidptr(o))
+	effect_ctx(second_reads_a, voidptr(o))
+	effect_ctx(third_reads_both, voidptr(o))
 	o.log = []
 	o.a.set(2)
 	assert o.log == ['first 2', 'second 2', 'third 2 20']
@@ -340,9 +312,9 @@ fn test_a_triggered_effect_takes_its_place_in_the_queue() {
 		a: signal(1)
 		b: signal(0)
 	}
-	effect_handle_ctx(first_writes_b, voidptr(o))
-	effect_handle_ctx(reads_b_only, voidptr(o))
-	effect_handle_ctx(second_reads_a, voidptr(o))
+	effect_ctx(first_writes_b, voidptr(o))
+	effect_ctx(reads_b_only, voidptr(o))
+	effect_ctx(second_reads_a, voidptr(o))
 	o.log = []
 	o.a.set(2)
 	assert o.log == ['first 2', 'b 20', 'second 2']
@@ -363,7 +335,7 @@ fn test_state_effects_run_before_view_effects() {
 		b: signal(5)
 	}
 	view_effect_ctx(third_reads_both, voidptr(o))
-	effect_handle_ctx(clamps_b, voidptr(o))
+	effect_ctx(clamps_b, voidptr(o))
 	o.log = []
 	o.a.set(3)
 	assert o.log == ['third 3 3'] // never `3 5`
@@ -385,8 +357,8 @@ fn test_effects_that_trigger_each_other_are_stopped() {
 		a: signal(0)
 		b: signal(0)
 	}
-	effect_handle_ctx(pings, voidptr(o))
-	mut e := effect_handle_ctx(pongs, voidptr(o))
+	effect_ctx(pings, voidptr(o))
+	mut e := effect_ctx(pongs, voidptr(o))
 	assert o.a.peek() > 1000 && o.a.peek() < 10_000
 	e.dispose()
 	o.a.set(1)
@@ -534,7 +506,7 @@ fn see(ctx voidptr) {
 // V calls a method that wants a `mut` signal on a copy of what the_names() returns
 fn test_a_signal_that_a_function_returns_is_no_copy() {
 	seen := &Seen{}
-	mut e := effect_handle_ctx(see, voidptr(seen))
+	mut e := effect_ctx(see, voidptr(seen))
 	assert names.subscriber_count() == 1 && ages.subscriber_count() == 1
 	the_names().set(['ana'])
 	the_names().update(fn (list []string) []string {

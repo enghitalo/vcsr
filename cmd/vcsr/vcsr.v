@@ -1,6 +1,6 @@
 // vcsr — the command-line front door to the compiler, which lives in libraries.
 //
-//   vcsr build  <app> [--release]  an app of components, or a prebuilt one → <app>/dist
+//   vcsr build  <app> [--release]  an app of components → <app>/dist
 //   vcsr serve  <app> [--port N]   serve that dist/ with the vanilla HTTP server
 //   vcsr gen    <src>              only the V of its components: a <name>.gen.v for each
 //   vcsr wasm   <src> [--out DIR]  only the module, for a page of your own
@@ -153,15 +153,15 @@ fn do_build(rest []string) ! {
 	app := pos[0].trim_right('/')
 	b := bundle.build(app, release: 'release' in flags)!
 	dist := os.join_path(app, 'dist')
-	println('✓ ${app} → ${dist}' + if b.meta.root != '' {
-		', which starts with ${b.meta.root}'
+	println('✓ ${app} → ${dist}' + if b.root != '' {
+		', which starts with ${b.root}'
 	} else {
 		''
 	})
 	for f in b.names() {
 		println('  ${f:-28} ${b.bytes(f)!.len:9} B')
 	}
-	for w in b.meta.warnings {
+	for w in b.warnings {
 		eprintln('warning: ${w}')
 	}
 	println('  run it:  vcsr serve ${app}')

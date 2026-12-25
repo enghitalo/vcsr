@@ -56,15 +56,18 @@ An app is no more than its components. What vcsr finds out by itself can be said
 | pages for more addresses | none: `/` is all there is | `app.json`: a route for each, and `<Routes />` in the component around them (see [router](../../examples/router)) |
 | the page | one with a `<div id="app">` | `<app>/index.html`: vcsr adds the tags that load the app at the end of its `<head>` |
 | its title | the name of the folder | `app.json`: `{"name": "My app"}`, for the default page |
-| styles for the whole page | those in `src/styles.css`, if it is there | `app.json`: `"styles"` |
+| styles for the whole page | none, only those of the components | `src/styles.css` |
 
 The rest of the V in `src/`, in modules of its own too, is compiled with the components, and
 the page can call what it exports (`@[export: 'name']`).
 
 A build is quick unless it is a release: `--release` compiles for size, leaves out the names
 of functions and writes a `.gz` and a `.br` beside each file. (The `.br` needs `node`, as V
-has no brotli.) An app that has no components in `src/` brings its module in `build/`, as
-the two in [testdata](../../testdata) do.
+has no brotli.)
+
+`dist/manifest.json` is for a program that puts the files on another server: the type of each
+one, whether its name has a hash of what is in it (so that a browser can keep it for good), its
+`integrity`, and the routes of the app.
 
 ### `serve` — see it
 

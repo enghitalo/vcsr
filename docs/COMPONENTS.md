@@ -205,7 +205,7 @@ again and loses the focus, the selection and what is typed.
   needs: a prop that nobody has read by then is computed then.
 - An effect that `on_mount()` makes (`vcsr.effect_ctx`) goes away with the component, and
   like the page itself runs after the `@if` around it. One made anywhere else, in a handler
-  for one, is yours to dispose (`vcsr.effect_handle_ctx`).
+  for one, is yours to dispose (`vcsr.effect_ctx` returns it).
 - A row that moves in its list does not leave it, so it runs neither.
 - A component that is built and thrown away before it got on the page runs neither.
 - What `on_mount()` writes shows at once: `examples/components` starts the draft of a title

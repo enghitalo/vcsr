@@ -9,7 +9,7 @@
 module main
 
 import vcsr { signal }
-import vcsr.runtime { SlotDesc, Template, View, bind_attr, bind_event, bind_event_ctx, bind_if_ctx, bind_text, bind_text_ctx, bind_value, bind_value_ctx, to_str }
+import vcsr.runtime { SlotDesc, Template, View, bind_attr_ctx, bind_event_ctx, bind_if_ctx, bind_text_ctx, bind_value_ctx, to_str }
 
 // A text slot shows a string itself: the wasm never frees memory, so a copy would stay.
 fn test_to_str_takes_a_string_as_it_is() {
@@ -18,10 +18,66 @@ fn test_to_str_takes_a_string_as_it_is() {
 	assert to_str(7) + to_str(1.5) + to_str(true) == '71.5true'
 }
 
-// The counter, exactly as codegen would emit it: two text slots reading one
-// signal + a click handler that writes it. The full clone → bind → patch loop.
+// Card is a component as codegen sees one: signals, and top-level functions that take it as
+// a `voidptr`.
+@[heap]
+struct Card {
+mut:
+	n    &vcsr.Signal[int]    = unsafe { nil }
+	text &vcsr.Signal[string] = unsafe { nil }
+	log  []string
+}
+
+fn card(n int, text string) &Card {
+	return &Card{
+		n:    signal(n)
+		text: signal(text)
+	}
+}
+
+fn card_n(ctx voidptr) string {
+	c := unsafe { &Card(ctx) }
+	return to_str(c.n.get())
+}
+
+fn card_double(ctx voidptr) string {
+	c := unsafe { &Card(ctx) }
+	return to_str(c.n.get() * 2)
+}
+
+fn card_more(ctx voidptr) {
+	c := unsafe { &Card(ctx) }
+	c.n.set(c.n.get() + 1)
+}
+
+fn card_gives_text(ctx voidptr, field voidptr) {
+	runtime.give_value(field, card_text(ctx))
+}
+
+fn card_text(ctx voidptr) string {
+	c := unsafe { &Card(ctx) }
+	return c.text.get()
+}
+
+fn card_set_text(ctx voidptr, v string) {
+	c := unsafe { &Card(ctx) }
+	c.text.set(v)
+}
+
+fn card_logs_the_text(ctx voidptr) {
+	mut c := unsafe { &Card(ctx) }
+	c.log << 'one:${c.text.peek()}'
+}
+
+fn card_logs_two(ctx voidptr) {
+	mut c := unsafe { &Card(ctx) }
+	c.log << 'two'
+}
+
+// The counter: two text slots reading one signal + a click handler that writes it.
+// The full clone → bind → patch loop.
 fn test_counter_text_and_event_loop() {
-	mut count := signal(2)
+	c := card(2, '')
 	tpl := Template{
 		html:  '<main class="counter"><h1></h1><p class="muted">double <span></span></p><button>+1</button></main>'
 		slots: [
@@ -41,75 +97,59 @@ fn test_counter_text_and_event_loop() {
 		]
 	}
 	mut ins := tpl.instance()
-	bind_text(mut ins, 0, fn [mut count] () string {
-		return to_str(count.get())
-	})
-	bind_text(mut ins, 1, fn [mut count] () string {
-		return to_str(count.get() * 2)
-	})
-	bind_event(mut ins, 2, fn [mut count] () {
-		count.update(fn (x int) int {
-			return x + 1
-		})
-	})
+	bind_text_ctx(mut ins, 0, voidptr(c), card_n)
+	bind_text_ctx(mut ins, 1, voidptr(c), card_double)
+	bind_event_ctx(mut ins, 2, voidptr(c), card_more)
 	dom := ins.view()
 	assert dom.html().contains('<h1>2</h1>')
 	assert dom.html().contains('double <span>4</span>') // nested slot + leading text kept
 	assert dom.html().contains('<button>+1</button>') // static text untouched
 
-	ins.dispatch(2, 'click') // user clicks → count→3 → both text slots re-patch
+	dom.click('button') // count is 3, and both texts say so
 	assert dom.html().contains('<h1>3</h1>')
 	assert dom.html().contains('<span>6</span>')
 }
 
 fn test_attr_binding_follows_signal() {
-	mut cls := signal('on')
+	c := card(0, 'on')
 	tpl := Template{
 		html:  '<div><span></span></div>'
 		slots: [SlotDesc{ kind: .attr, path: [0], name: 'class' }]
 	}
 	mut ins := tpl.instance()
-	bind_attr(mut ins, 0, 'class', fn [mut cls] () string {
-		return cls.get()
-	})
+	bind_attr_ctx(mut ins, 0, 'class', voidptr(c), card_text)
 	dom := ins.view()
 	assert dom.html().contains('<span class="on">')
-	cls.set('off')
+	c.text.set('off')
 	assert dom.html().contains('<span class="off">')
 }
 
 fn test_two_way_value_binding() {
-	mut name := signal('alice')
+	c := card(0, 'alice')
 	tpl := Template{
 		html:  '<form><textarea></textarea></form>'
 		slots: [SlotDesc{ kind: .bind, path: [0] }]
 	}
 	mut ins := tpl.instance()
-	bind_value(mut ins, 0, fn [mut name] () string {
-		return name.get()
-	}, fn [mut name] (v string) {
-		name.set(v)
-	})
-	assert ins.value_of(0) == 'alice' // value follows the signal...
-	name.set('carol')
-	assert ins.value_of(0) == 'carol' // ...on change too
-	ins.input(0, 'bob') // user types → writes back...
-	assert name.get() == 'bob'
-	assert ins.value_of(0) == 'bob' // ...and the value re-syncs
+	bind_value_ctx(mut ins, 0, voidptr(c), card_gives_text, card_set_text)
+	dom := ins.view()
+	assert dom.value_of('textarea') == 'alice'
+	c.text.set('carol')
+	assert dom.value_of('textarea') == 'carol'
+	dom.input('textarea', 'bob')
+	assert c.text.get() == 'bob' && dom.value_of('textarea') == 'bob'
 }
 
 // Text that follows an element must stay after it (ordered children), and a
 // text slot resolves to the right nested element regardless of surrounding text.
 fn test_interleaved_text_keeps_source_order() {
-	mut x := signal('Y')
+	c := card(0, 'Y')
 	tpl := Template{
 		html:  '<p>before<b></b>after</p>'
 		slots: [SlotDesc{ kind: .text, path: [0] }] // the <b>, element-index 0
 	}
 	mut ins := tpl.instance()
-	bind_text(mut ins, 0, fn [mut x] () string {
-		return x.get()
-	})
+	bind_text_ctx(mut ins, 0, voidptr(c), card_text)
 	dom := ins.view()
 	assert dom.html() == '<p>before<b>Y</b>after</p>' // not "beforeafter<b>"
 }
@@ -128,21 +168,19 @@ fn test_void_elements_have_no_closing_tag() {
 // Disposing an instance detaches its slot effects: a later signal write must not
 // patch the (now unmounted) tree — the leak the review flagged.
 fn test_dispose_detaches_slot_effects() {
-	mut count := signal(1)
+	c := card(1, '')
 	tpl := Template{
 		html:  '<div><span></span></div>'
 		slots: [SlotDesc{ kind: .text, path: [0] }]
 	}
 	mut ins := tpl.instance()
-	bind_text(mut ins, 0, fn [mut count] () string {
-		return to_str(count.get())
-	})
+	bind_text_ctx(mut ins, 0, voidptr(c), card_n)
 	dom := ins.view()
 	assert dom.html().contains('<span>1</span>')
-	count.set(2)
+	c.n.set(2)
 	assert dom.html().contains('<span>2</span>')
 	ins.dispose()
-	count.set(3) // detached → the unmounted node must not be patched
+	c.n.set(3) // detached → the unmounted node must not be patched
 	assert dom.html().contains('<span>2</span>')
 }
 
@@ -151,15 +189,13 @@ fn test_dispose_detaches_slot_effects() {
 // #20: `{{{{` leaves a literal `{{` in the skeleton. That is text to the browser,
 // and to the mock, which parses the skeleton as HTML, not as a template.
 fn test_literal_braces_in_the_skeleton_are_text() {
-	mut x := signal('X')
+	c := card(0, 'X')
 	tpl := Template{
 		html:  '<div><p>type {{ to open, {{x}} too</p><b></b></div>'
 		slots: [SlotDesc{ kind: .text, path: [1] }]
 	}
 	mut ins := tpl.instance()
-	bind_text(mut ins, 0, fn [mut x] () string {
-		return x.get()
-	})
+	bind_text_ctx(mut ins, 0, voidptr(c), card_text)
 	assert ins.view().html() == '<div><p>type {{ to open, {{x}} too</p><b>X</b></div>'
 }
 
@@ -167,18 +203,14 @@ fn test_literal_braces_in_the_skeleton_are_text() {
 // are decoded when it is parsed; text and attribute values are escaped on the
 // way out, so markup in a value or in decoded text never becomes a live tag.
 fn test_html_escapes_text_and_attributes_like_the_dom() {
-	mut v := signal('<b>&"x"</b>')
+	c := card(0, '<b>&"x"</b>')
 	tpl := Template{
 		html:  '<p title="a &amp; &quot;b&quot;">Tom &amp; Jerry &mdash; 1 &lt; 2<span></span><i></i></p>'
 		slots: [SlotDesc{ kind: .text, path: [0] }, SlotDesc{ kind: .attr, path: [1], name: 'title' }]
 	}
 	mut ins := tpl.instance()
-	bind_text(mut ins, 0, fn [mut v] () string {
-		return v.get()
-	})
-	bind_attr(mut ins, 1, 'title', fn [mut v] () string {
-		return v.get()
-	})
+	bind_text_ctx(mut ins, 0, voidptr(c), card_text)
+	bind_attr_ctx(mut ins, 1, 'title', voidptr(c), card_text)
 	assert ins.view().html() == '<p title="a &amp; &quot;b&quot;">Tom &amp; Jerry — 1 &lt; 2<span>&lt;b&gt;&amp;"x"&lt;/b&gt;</span><i title="&lt;b&gt;&amp;&quot;x&quot;&lt;/b&gt;"></i></p>'
 	raw := Template{
 		html:  '<div><style>a > b { content: "&amp;" }</style>\u00a0</div>'
@@ -202,17 +234,10 @@ fn test_skeleton_whitespace_is_kept_as_written() {
 	}
 }
 
-@[heap]
-struct Log {
-mut:
-	lines []string
-}
-
-// every handler for an event runs, in order, and input() runs the @bind writer
-// before @input handlers, as the browser does
+// every handler for an event runs, in order, and what the user types is written by the @bind
+// before the @input handlers, as the browser does
 fn test_every_handler_runs_and_input_writes_first() {
-	mut name := signal('a')
-	mut log := &Log{}
+	c := card(0, 'a')
 	tpl := Template{
 		html:  '<div><input></div>'
 		slots: [SlotDesc{
@@ -229,19 +254,11 @@ fn test_every_handler_runs_and_input_writes_first() {
 		}]
 	}
 	mut ins := tpl.instance()
-	bind_value(mut ins, 0, fn [mut name] () string {
-		return name.get()
-	}, fn [mut name] (v string) {
-		name.set(v)
-	})
-	bind_event(mut ins, 1, fn [mut name, mut log] () {
-		log.lines << 'one:${name.peek()}'
-	})
-	bind_event(mut ins, 2, fn [mut log] () {
-		log.lines << 'two'
-	})
-	ins.input(0, 'xyz')
-	assert log.lines == ['one:xyz', 'two']
+	bind_value_ctx(mut ins, 0, voidptr(c), card_gives_text, card_set_text)
+	bind_event_ctx(mut ins, 1, voidptr(c), card_logs_the_text)
+	bind_event_ctx(mut ins, 2, voidptr(c), card_logs_two)
+	ins.view().input('input', 'xyz')
+	assert c.log == ['one:xyz', 'two']
 }
 
 // the mock reads the skeleton like the browser: names folded, raw text kept
@@ -335,8 +352,7 @@ fn test_classes_leave_owned_classes_and_dedupe() {
 
 // --- @if: rows that come and go (roadmap 4) -------------------------------------
 
-// Mail is a component as codegen sees one: signals, and top-level fns that take
-// it as a `voidptr` ctx. The templates below are what codegen emits for
+// Mail is another component. The templates below are what codegen emits for
 //
 //   <section>
 //     <p @if="n == 0" class="empty">none</p>

@@ -8,9 +8,8 @@ import vcsr.router { Route }
 // of it is needed.
 pub struct App {
 pub:
-	name   string            // for the title of its page; the name of the folder, if it says none
-	routes []Route           // see ../router
-	styles map[string]string // the CSS of a component, by its name
+	name   string  // for the title of its page; the name of the folder, if it says none
+	routes []Route // see ../router
 }
 
 // app reads the app.json of the app in the folder `dir`, if there is one.
@@ -22,29 +21,35 @@ pub fn app(dir string) !App {
 			name: folder
 		}
 	}
-	text := os.read_file(path)!
-	root := json2.decode[json2.Any](text) or { return error('${path}: ${err.msg()}') }.as_map()
+	return read_app(os.read_file(path)!, folder) or { error('${path}: ${err.msg()}') }
+}
+
+fn read_app(text string, folder string) !App {
+	root := json2.decode[json2.Any](text)!.as_map()
+	only(root.keys(), ['name', 'routes'])!
 	mut routes := []Route{}
 	if rs := root['routes'] {
 		for r in rs.as_array() {
 			m := r.as_map()
+			only(m.keys(), ['path', 'component'])!
 			routes << Route{
 				path:      (m['path'] or { json2.Any('') }).str()
 				component: (m['component'] or { json2.Any('') }).str()
-				lazy:      (m['lazy'] or { json2.Any(false) }).bool()
 			}
 		}
 	}
-	router.check(routes) or { return error('${path}: ${err.msg()}') }
-	mut styles := map[string]string{}
-	if st := root['styles'] {
-		for k, v in st.as_map() {
-			styles[k] = v.str()
-		}
-	}
+	router.check(routes)!
 	return App{
 		name:   (root['name'] or { json2.Any(folder) }).str()
 		routes: routes
-		styles: styles
+	}
+}
+
+// only is an error if one of the words is not known: nothing would read what it says.
+fn only(words []string, known []string) ! {
+	for word in words {
+		if word !in known {
+			return error('"${word}" says nothing here, only ${known.join(' and ')} do')
+		}
 	}
 }

@@ -157,6 +157,7 @@ pub:
 // there with them.
 pub fn compile_wasm(src string, opt Options) !Module {
 	comps := generate(src)!
+	sdk := wasi_sdk()!
 	routes := app(os.dir(os.abs_path(src)))!.routes
 	is_one_page := routes.len > 0 && !comps.any(it.name == component.routes_name)
 	root := entry(src, comps, if is_one_page { routes[0].component } else { '' })!
@@ -177,7 +178,7 @@ pub fn compile_wasm(src string, opt Options) !Module {
 	os.symlink(home, link)!
 	v_to_c(src, c_file, work)!
 	no_closures(os.read_lines(c_file)!)!
-	c_to_wasm(c_file, wasm, exports(src)!, opt.release)!
+	c_to_wasm(sdk, c_file, wasm, exports(src)!, opt.release)!
 	return Module{
 		wasm: os.read_bytes(wasm)!
 		root: root

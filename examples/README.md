@@ -1,6 +1,6 @@
 # vcsr examples
 
-Each one but the last two is a folder that `vcsr build` compiles to a page:
+Each one but the last is a folder that `vcsr build` compiles to a page:
 
 ```sh
 vcsr build examples/<name>      # examples/<name>/src → examples/<name>/dist
@@ -18,8 +18,7 @@ make examples                   # build all of them and check each in Chrome
 | [forms](forms) | `@bind` on every kind of field, in the signal's type; `$event`, `.prevent` and keys; `:disabled` | ✅ in Chrome ([screenshot](forms/screenshot.png)) |
 | [components](components) | a page made of components: props that follow it, events that reach it, a signal both write, state of their own, `on_mount()` | ✅ in Chrome ([screenshot](components/screenshot.png)) |
 | [router](router) | several pages: routes in `app.json`, parameters as props, plain links, the query as state, what the pages share | ✅ in Chrome ([screenshot](router/screenshot.png)) |
-| [serve-with-vanilla](serve-with-vanilla) | serving a built `dist/` with the [vanilla](https://github.com/enghitalo/vanilla) HTTP server via its `static_assets` module | ✅ (serves `testdata/fixture-app`) |
-| [spa](spa) | the *target* authoring experience: code splitting, a store, async fetch | ❌ illustrative — uses features still on the [roadmap](../docs/ROADMAP.md) |
+| [serve-with-vanilla](serve-with-vanilla) | a server of your own for a built `dist/`, with the [vanilla](https://github.com/enghitalo/vanilla) HTTP server and its `static_assets` module | it serves any of them |
 
 Edge cases that aren't worth an example live in `testdata`, and `make test` and
 `make examples` check them too, natively and in Chrome:

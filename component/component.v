@@ -28,12 +28,6 @@ pub:
 	typ  string
 }
 
-// HoistDecision says where a (possibly shared) child component's template lives.
-pub enum HoistDecision {
-	core        // shared across routes → one copy in core.wasm
-	route_local // used by a single route → stays in that route's chunk
-}
-
 // Component is the analyzed file triplet: the struct's shape plus the compiled
 // template and scoped styles, ready for codegen.
 pub struct Component {
@@ -51,9 +45,8 @@ pub:
 // Generated is the emitted `name.gen.v` file.
 pub struct Generated {
 pub:
-	filename              string
-	source                string
-	compiles_with_stock_v bool
+	filename string
+	source   string
 }
 
 // --- analyze ----------------------------------------------------------------
@@ -91,14 +84,13 @@ pub fn analyze(input AnalyzeInput) !Component {
 	if has_css {
 		mut used := []string{}
 		dynamic := collect_classes(tree.root, mut used)
-		scoped := if dynamic {
+		style = if dynamic {
 			css.scope(name, input.css) or { return error('${name}.css: ${err.msg()}') }
 		} else {
 			css.scope(name, input.css, used_classes: used) or {
 				return error('${name}.css: ${err.msg()}')
 			}
 		}
-		style = scoped.css
 	}
 	tmpl := slots.compile(tree, scope_attr: if has_css { css.scope_attr(name) } else { '' })!
 	bplan := bind.plan(tmpl)!
@@ -326,9 +318,8 @@ pub fn (c &Component) codegen() !Generated {
 	b.write_string('}\n')
 
 	return Generated{
-		filename:              '${lower}.gen.v'
-		source:                b.str()
-		compiles_with_stock_v: !uses_comptime_builtin(c.tmpl) // no `$vui`/`$css`/… → stock V compiles it
+		filename: '${lower}.gen.v'
+		source:   b.str()
 	}
 }
 
@@ -791,24 +782,6 @@ fn (c &Component) recv() string {
 	return c.name[0..1].to_lower()
 }
 
-// --- composition / hoisting -------------------------------------------------
-
-@[params]
-pub struct HoistInput {
-pub:
-	name           string
-	used_by_routes []string
-}
-
-// decide_hoist places a child component: shared across ≥2 routes → core (one
-// copy, reused cross-chunk); used by a single route → route-local.
-pub fn decide_hoist(input HoistInput) HoistDecision {
-	if input.used_by_routes.len >= 2 {
-		return .core
-	}
-	return .route_local
-}
-
 // --- small helpers ----------------------------------------------------------
 
 // collect_classes gathers the class names a template's elements can carry: the
@@ -872,34 +845,6 @@ fn render_path(p []int) string {
 // backslashes, quotes, and `$` (which would otherwise start an interpolation).
 fn esc(s string) string {
 	return s.replace('\\', '\\\\').replace("'", "\\'").replace('$', '\\$')
-}
-
-// uses_comptime_builtin reports whether a template's expressions (its rows'
-// too), the only code the template puts in the generated file, use a
-// compile-time builtin (`$vui`, `$embed_file`, `$if`, …): a `$` in code followed
-// by a name. `$` inside a string literal (`'$USD'`) is text; vcsr's own code and
-// the escaped template text never contain one.
-fn uses_comptime_builtin(ct slots.CompiledTemplate) bool {
-	for s in ct.slots {
-		mut exprs := s.text_exprs()
-		exprs << [s.expr, s.handler, s.target_expr, s.cond_expr, s.source_expr, s.key_expr]
-		exprs << s.elses.map(it.cond_expr)
-		exprs << s.child.props.map(it.expr)
-		exprs << s.child.events.map(it.handler_expr)
-		for e in exprs {
-			toks := bind.tokens(e)
-			for k := 0; k + 1 < toks.len; k++ {
-				if toks[k].kind == .punct && toks[k].text == '$'
-					&& toks[k + 1].kind in [.ident, .keyword, .member] {
-					return true
-				}
-			}
-		}
-		if uses_comptime_builtin(s.row) || s.elses.any(uses_comptime_builtin(it.row)) {
-			return true
-		}
-	}
-	return false
 }
 
 fn is_bare_ident(s string) bool {

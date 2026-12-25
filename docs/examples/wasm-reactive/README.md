@@ -99,8 +99,8 @@ make the real vcsr counter run in a browser:
    patch fn + a context struct (the component + slot index) instead of a captured
    getter/handler. Codegen (`counter.gen.v`) emits the context, not closures.
 3. **A wasm DOM backend** — `runtime`'s mount/`bind_*` drive real nodes via
-   imported FFI ops (`el_create`/`el_text`/`el_on`/…, the dashboard's shape)
-   instead of the in-memory mock tree.
+   imported FFI ops (`el_create`/`el_text`/`el_on`/…) instead of the in-memory
+   mock tree.
 4. **Wire `v -cc clang` into `vcsr build`** — run this recipe on a component +
    the runtime and emit `core.wasm`, replacing the "prebuilt wasm required" gate
    in [cmd/vcsr/vcsr.v](../../../cmd/vcsr/vcsr.v).

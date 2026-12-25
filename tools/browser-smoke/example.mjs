@@ -4,8 +4,8 @@
 //   node example.mjs ../../examples/<name> --no-shot
 //
 // Serves <example>/dist (what `vcsr build <example>` writes) from this one Node
-// process (same safety design as browser-smoke.mjs: one server + one browser,
-// hard timeout), waits for the app to mount, then runs <example>/check.mjs if it
+// process (one server and one browser, which end with it, and a hard timeout),
+// waits for the app to mount, then runs <example>/check.mjs if it
 // exists: `export default async (page, { ok, shot, stats, errors }) => { ... }` drives the
 // page and asserts with ok(cond, msg). Any page error or console error fails the run, but
 // one that the check wanted and took out of `errors`.

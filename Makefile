@@ -50,6 +50,7 @@ test: build ## regenerate *.gen.v, then run the native test suite + every app's 
 	@echo "$$($(V) version), fallback to 0.5.2 disabled (V_MACOS_V3_NO_FALLBACK=1)"
 	$(V) -enable-globals test tests/ $(addsuffix /src/,$(APPS)) 2>&1 | tee $(VTEST_LOG)
 	@! grep -n 'retrying with' $(VTEST_LOG) || { echo 'make test: V fell back to its 0.5.2 compiler (#35)'; exit 1; }
+	$(V) -check examples/serve-with-vanilla
 
 browser-deps: $(SMOKE)/node_modules ## install Playwright (drives the installed Chrome)
 $(SMOKE)/node_modules: $(SMOKE)/package-lock.json

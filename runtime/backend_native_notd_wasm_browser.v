@@ -41,12 +41,9 @@ mut:
 	field      FormField // what a form field holds (see fields_notd_wasm_browser.v)
 	children   []&Node   // ordered: text, comment and element nodes
 	parent     &Node = unsafe { nil }
-	refs       int                // handles a view holds on this node (see hold)
-	on         map[string][]fn () // event name → handlers, in order (closure form)
-	on_input   fn (v string) = unsafe { nil } // two-way input writer (closure form)
-	// what the bindings register (bind.v): listeners by (id, generation)
-	listeners map[string][]&ListenerRef // event name → listeners, in order
-	writers   []&ListenerRef            // two-way input writers
+	refs       int                       // handles a view holds on this node (see hold)
+	listeners  map[string][]&ListenerRef // event name → listeners, in order
+	writers    []&ListenerRef            // two-way input writers
 }
 
 // ListenerRef names a listener in vcsr_listeners, as the host's DOM listener
@@ -300,46 +297,6 @@ fn (n &Node) index_of(child &Node) int {
 	panic('vcsr: a node is not among the children of its parent')
 }
 
-// --- closure bindings (hand-written native code and tests) ----------------------
-//
-// The generated code uses the closure-free bind_*_ctx of bind.v; these take a
-// capturing closure instead, which is handy in a test and does not run on wasm.
-
-// bind_text makes a slot element's textContent follow `get`.
-pub fn bind_text(mut ins Instance, i int, get fn () string) {
-	mut n := node_of(ins.own.slots[i])
-	ins.own.effects << vcsr.view_effect(fn [mut n, get] () {
-		n.set_text(get())
-	})
-}
-
-// bind_attr makes attribute `name` on a slot element follow `get`.
-pub fn bind_attr(mut ins Instance, i int, name string, get fn () string) {
-	mut n := node_of(ins.own.slots[i])
-	ins.own.effects << vcsr.view_effect(fn [mut n, name, get] () {
-		n.attrs[name] = get()
-	})
-}
-
-// bind_event registers a DOM handler (the event name is the slot's `name`).
-pub fn bind_event(mut ins Instance, i int, handler fn ()) {
-	name := ins.descs[i].name
-	mut n := node_of(ins.own.slots[i])
-	mut hs := n.on[name] or { []fn (){} }
-	hs << handler
-	n.on[name] = hs
-}
-
-// bind_value is two-way: the slot's value follows `get`, and an input event
-// writes the new value back through `set`.
-pub fn bind_value(mut ins Instance, i int, get fn () string, set fn (v string)) {
-	mut n := node_of(ins.own.slots[i])
-	ins.own.effects << vcsr.view_effect(fn [mut n, get] () {
-		n.give(GivenValue{ text: get() }, how_bound)
-	})
-	n.on_input = set
-}
-
 // toggle_class is classList.toggle(name, on) on the mock: the class attribute
 // is created when a class is added, and kept (maybe empty) once it exists.
 // Like classList, a change rewrites the attribute as the de-duplicated list.
@@ -440,9 +397,6 @@ fn run_path(path []&Node, e vcsr.DomEvent) bool {
 	outer := begin(path[0], e)
 	mut allowed := true
 	for i, n in path {
-		for h in n.on[e.name] or { []fn (){} } {
-			h() // closure handler
-		}
 		mut stopped := false
 		for mut l in n.listeners[e.name] or { []&ListenerRef{} } {
 			if !l.wants(e, voidptr(n) == voidptr(path[0])) {
@@ -472,24 +426,6 @@ fn (l &ListenerRef) wants(e vcsr.DomEvent, own bool) bool {
 		&& (e.shift || 'shift' !in l.mods) && (e.alt || 'alt' !in l.mods)
 		&& (e.meta || 'meta' !in l.mods)
 		&& (l.keys.len == 0 || (if e.key.len == 1 { e.key.to_lower() } else { e.key }) in l.keys)
-}
-
-// dispatch fires `event` on slot `i` — what the host's event bridge does when
-// a real DOM event arrives.
-pub fn (mut ins Instance) dispatch(i int, event string) {
-	fire(node_of(ins.own.slots[i]), name: event)
-}
-
-// input simulates a user typing into slot `i`.
-pub fn (mut ins Instance) input(i int, v string) {
-	mut n := node_of(ins.own.slots[i])
-	n.type_text(v)
-}
-
-// value_of reads a slot element's current value — what the host reads off the
-// DOM node (form value isn't serialized into html()).
-pub fn (ins Instance) value_of(i int) string {
-	return node_of(ins.own.slots[i]).holds()
 }
 
 // --- the native mock DOM ----------------------------------------------------

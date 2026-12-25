@@ -52,10 +52,10 @@ ships an example under `examples/` whose README shows a screenshot taken by
   Routes from `app.json`, all in one `core.wasm`: vcsr makes a component of them, `Routes`.
   Parameters are props of a page; links, the history and an address that is opened work
   as on any site, and `vcsr.router` is for the V of a component.
-- [ ] **10. Honest manifest and tests**
-  Drop or relabel the modelled link plan / ABI checks; encode the manifest from
-  a struct shared with the reader; tests look assets up instead of relying on
-  hash-mined fixtures; `make test` builds and instantiates a real V module.
+- [x] **10. Honest manifest and tests**
+  What was only modelled is gone: the link plan, the ABI checks, the chunks of routes, the
+  apps with a module made by hand. `manifest.json` says what is true of each file, and
+  `make test` runs a module that V and clang compiled ([WASM-ABI.md](WASM-ABI.md)).
 
 ## Milestone 4 — quality
 

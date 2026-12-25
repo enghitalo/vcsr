@@ -1,22 +1,15 @@
-// Integration: the GENERATED counter.gen.v, wired to the real runtime, actually
-// reacts. This compiles the whole triplet (counter.v logic + counter.gen.v
-// view()/style() + the runtime) and drives it — the end-to-end proof that the
-// codegen contract and the runtime agree.
+// The counter on the mock DOM: counter.v, what vcsr generates from its template (`make test`
+// writes it first) and the runtime under both.
 //
 //   v -enable-globals test examples/counter/src/
 module main
 
-fn test_generated_counter_reacts() {
+fn test_a_click_counts() {
 	mut c := Counter{}
-	dom := c.view() // the generated view(): clone skeleton + wire reactive slots
-	assert dom.html().contains('>0</h1>') // every element carries the scope attribute
-	assert dom.html().contains('>0</span>') // doubled = 0
-
-	c.inc() // exactly what the @click="inc" handler runs
-	assert dom.html().contains('>1</h1>')
-	assert dom.html().contains('>2</span>') // doubled recomputed reactively
-
-	c.inc()
-	assert dom.html().contains('>2</h1>')
-	assert dom.html().contains('>4</span>')
+	dom := c.view()
+	assert dom.text('h1') == '0' && dom.text('span') == '0'
+	dom.click('button')
+	assert dom.text('h1') == '1' && dom.text('span') == '2'
+	dom.click('button')
+	assert dom.text('h1') == '2' && dom.text('span') == '4'
 }

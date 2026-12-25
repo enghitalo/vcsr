@@ -36,17 +36,23 @@ fn no_closures(c []string) ! {
 	}
 }
 
-// c_to_wasm compiles what V wrote to a module, with the clang of a wasi-sdk. The page can call
-// the functions `exports` of it, and what none of them uses is left out.
-fn c_to_wasm(c_file string, wasm string, exports []string, release bool) ! {
+// wasi_sdk is the folder of the wasi-sdk, which has the C compiler and the libc for a module.
+pub fn wasi_sdk() !string {
 	sdk := os.getenv_opt('WASI_SDK') or { '/opt/wasi-sdk' }
-	clang := os.join_path(sdk, 'bin', 'clang')
-	sysroot := os.join_path(sdk, 'share', 'wasi-sysroot')
-	if !os.exists(clang) || !os.is_dir(sysroot) {
+	if !os.exists(os.join_path(sdk, 'bin', 'clang'))
+		|| !os.is_dir(os.join_path(sdk, 'share', 'wasi-sysroot')) {
 		return error('there is no wasi-sdk at ${sdk}: get one from https://github.com/WebAssembly/wasi-sdk/releases, and say where it is in WASI_SDK')
 	}
+	return sdk
+}
+
+// c_to_wasm compiles what V wrote to a module, with the clang of the wasi-sdk `sdk`. The page
+// can call the functions `exports` of it, and what none of them uses is left out.
+fn c_to_wasm(sdk string, c_file string, wasm string, exports []string, release bool) ! {
 	runtime := os.join_path(home, 'runtime')
-	mut args := [clang, '--sysroot=${sysroot}', '--target=wasm32-wasip1', '-mexec-model=reactor']
+	mut args := [os.join_path(sdk, 'bin', 'clang'),
+		'--sysroot=${os.join_path(sdk, 'share', 'wasi-sysroot')}', '--target=wasm32-wasip1',
+		'-mexec-model=reactor']
 	args << '-w' // the C is that of V: its warnings only hide an error
 	// the C that V writes includes vcsr_host.h, and POSIX headers that WASI does not have
 	args << ['-I', runtime, '-I', os.join_path(runtime, 'wasi_compat')]

@@ -27,9 +27,5 @@ What a component can reach of the page it runs in, as seen in Chrome with module
    the module gives the host a number for each listener, and the host calls `dispatch` with
    it. A `fetch` can do the same.
 
-`js_ffi.v` and `webapi_mock.v` have an interface for both, made for the native mock
-(`global().get('localStorage').call('getItem', …)`, tested in
-[phase 16](../tests/phase_16_runtime_webapi_test.v)). Nothing of it runs in a browser yet.
-
-[testdata/dashboard-app](../testdata/dashboard-app) shows that the way back works: its module
-is written in C, with a loader of its own, and it uses `fetch` and `localStorage`.
+[examples/webapi-demo](examples/webapi-demo) shows that both work, with a module written by
+hand and a page of its own: it uses `localStorage`, and `fetch` calls it back.

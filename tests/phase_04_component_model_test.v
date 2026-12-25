@@ -11,7 +11,7 @@
 // See ../docs/ARCHITECTURE.md.
 module main
 
-import vcsr.component { HoistDecision, analyze }
+import vcsr.component { analyze }
 import vcsr.css
 
 // A component fixture: the three files' contents. `analyze` is what vcsr does
@@ -222,9 +222,7 @@ fn test_generated_code_has_no_compiler_builtins() {
 
 fn test_generated_code_imports_only_runtime() {
 	src := counter().codegen()!.source
-	assert src.contains('import vcsr.runtime')
-	// it must compile with stock V — no special compiler support
-	assert counter().codegen()!.compiles_with_stock_v
+	assert src.split_into_lines().filter(it.starts_with('import ')) == ['import vcsr.runtime']
 }
 
 fn test_generated_view_embeds_static_skeleton() {
@@ -263,7 +261,7 @@ fn test_class_bindings_become_toggle_and_classes_slots() {
 	assert src.contains('runtime.bind_classes_ctx(mut ins, 1,')
 }
 
-// --- composition + hoisting -------------------------------------------------
+// --- composition ------------------------------------------------------------
 
 fn test_detects_child_composition() {
 	c := analyze(
@@ -272,16 +270,6 @@ fn test_detects_child_composition() {
 		css:  ''
 	)!
 	assert 'Button' in c.children
-}
-
-fn test_shared_component_is_hoisted_to_core() {
-	d := component.decide_hoist(name: 'Button', used_by_routes: ['/', '/todos'])
-	assert d == HoistDecision.core
-}
-
-fn test_single_route_component_stays_local() {
-	d := component.decide_hoist(name: 'ReportRow', used_by_routes: ['/reports'])
-	assert d == HoistDecision.route_local
 }
 
 // --- codegen for text parts, the shared lexer, and anchors -------------------
@@ -346,11 +334,6 @@ fn test_codegen_emits_anchors_for_text_beside_elements() {
 	assert src.contains('runtime.SlotDesc{ kind: .text, path: []int{}, anchor: 0 }')
 }
 
-fn test_compiles_with_stock_v_ignores_interpolation_and_escaped_dollar() {
-	c := analyze(v: greet_v, html: "<p>Cost: $5 {{ 'x\${name}' }}</p>") or { panic(err) }
-	assert c.codegen()!.compiles_with_stock_v
-}
-
 // --- review of #15: regressions (#18 #22 #23 #24 #30) ------------------------
 
 const kw_v = '
@@ -392,12 +375,9 @@ fn test_signals_interpolated_in_a_handler_are_read() {
 	assert src.contains("g.name.set('Hello \${g.name.get()} (\${g.n.get() + 1})!')")
 }
 
-fn test_literal_dollar_words_in_user_strings_still_compile_with_stock_v() {
-	// #30: `$USD` inside a string literal is text, not a comptime builtin
-	for html in ["<p>{{ 'Price: \$USD' }}</p>", '<p :title="\'hi \$name\'">{{ name }}</p>'] {
-		c := analyze(v: greet_v, html: html) or { panic(err) }
-		assert c.codegen()!.compiles_with_stock_v, html
-	}
+fn test_literal_dollar_words_in_user_strings_are_left_alone() {
+	// #30: `$USD` inside a string literal is text
+	assert greet_src("<p>{{ 'Price: \$USD' }}</p>").contains("value0 := 'Price: \$USD'\n")
 }
 
 fn test_no_component_tag_survives_in_the_skeleton() {

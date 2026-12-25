@@ -1,4 +1,4 @@
-// launch.mjs — the one place the smoke scripts pick and launch a browser.
+// launch.mjs — picks and launches the browser.
 //
 // Prefers an installed Chrome/Chromium (so `npm ci` is all the setup needed),
 // honoring CHROME_BIN; falls back to Playwright's bundled browser, which needs

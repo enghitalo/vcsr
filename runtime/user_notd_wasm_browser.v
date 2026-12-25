@@ -550,9 +550,6 @@ fn finish(mut n Node) {
 fn (mut n Node) changed(path []&Node) {
 	v := if n.kind() == 'checkbox' { n.is_on().str() } else { n.holds() }
 	outer := begin(n, name: 'input')
-	if n.on_input != unsafe { nil } {
-		n.on_input(v) // closure writer
-	}
 	for w in n.writers {
 		run_input_listener(w.id, w.gen, v)
 	}

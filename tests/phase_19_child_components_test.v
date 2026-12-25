@@ -635,20 +635,6 @@ fn test_a_component_with_the_name_of_an_html_element() {
 	assert false, 'expected an error'
 }
 
-fn test_a_compile_time_builtin_in_a_prop_is_seen() {
-	assert page('<main><Stars :name="title" /></main>')!.codegen()!.compiles_with_stock_v
-	for given in [':name="$if x64 { user } $else { title }"', '@closed="$if x64 { hide() }"'] {
-		c := component.analyze(
-			v:          page_v.replace('open  ', 'x64  ')
-			html:       '<main><Stars ${given} /></main>'
-			components: {
-				'Stars': logic(stars_v)
-			}
-		)!
-		assert !c.codegen()!.compiles_with_stock_v, given
-	}
-}
-
 // --- props and events at run time ----------------------------------------------------
 
 @[heap]
@@ -686,7 +672,7 @@ fn log_peeks(ctx voidptr) {
 fn test_a_prop_follows_what_it_is_given() {
 	mut l := &Log{}
 	l.seen = vcsr.prop_ctx[int](voidptr(l), log_double)
-	mut reads := vcsr.effect_handle_ctx(log_reads, voidptr(l))
+	mut reads := vcsr.effect_ctx(log_reads, voidptr(l))
 	assert l.take() == '2'
 	l.n.set(4)
 	assert l.take() == '8' && l.seen.get() == 8
@@ -981,21 +967,6 @@ fn test_a_view_that_two_components_share_runs_the_hooks_of_both() {
 
 fn (b Board) style() string {
 	return ''
-}
-
-fn test_an_app_runs_the_hooks_of_its_root() {
-	mut one, mut two := &Board{}, &Board{}
-	mut app := runtime.new_app(root: '#app')
-	app.render(mut one)
-	assert one.take() == ''
-	app.mount()
-	assert one.take() == '+a[az] +z[az] +board'
-	app.mount()
-	assert one.take() == ''
-	app.render(mut two) // another page
-	assert one.take() == '-board -a[az] -z[az]' && two.take() == '+a[az] +z[az] +board'
-	app.unmount()
-	assert two.take() == '-board -a[az] -z[az]'
 }
 
 // --- a view whose hooks do more ---------------------------------------------------------

@@ -19,6 +19,9 @@
   <p class="fmt">{{ '${price:.2f} ${n:05d} ${n:x}' }}</p>
   <input class="kw" :type="type">
 
+  <!-- #30: a `$` in a string is text -->
+  <p class="usd" :title="'for $name'">{{ 'Price: $USD' }}</p>
+
   <!-- #21: every HTML5 reference decodes in a text slot as in static text -->
   <p class="ent">Don&rsquo;t &ge; &eacute;t&eacute; &copy 2026 {{ n }}</p>
   <p class="ent-static">Don&rsquo;t &ge; &eacute;t&eacute; &copy 2026 255</p>

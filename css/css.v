@@ -1,5 +1,5 @@
-// Phase 05 — component styles: parse a component's `.css`, SCOPE it to the
-// component, and BUNDLE every component's sheet into one app stylesheet.
+// Phase 05 — component styles: parse a component's `.css` and SCOPE it to the
+// component. The runtime puts it in the page with the first instance.
 //
 // SCOPING is by attribute, the approach Vue's `<style scoped>` uses: every
 // element of a component's skeleton carries `data-s-<hash>` (see scope_attr),
@@ -21,23 +21,6 @@
 module css
 
 import strings
-
-// ScopedCss is one component's stylesheet after scoping.
-pub struct ScopedCss {
-pub:
-	component string
-	attr      string // the scope attribute its elements carry, e.g. `data-s-1a2b3c4d`
-	css       string // the scoped stylesheet
-mut:
-	nodes []CssNode // the scoped sheet, for bundling
-}
-
-// Sheet is the single app-wide stylesheet produced by bundle().
-pub struct Sheet {
-pub:
-	text     string
-	filename string // always ends with `.css`
-}
 
 enum NodeKind {
 	rule     // `selector { declarations [nested rules] }`
@@ -70,22 +53,14 @@ pub:
 	used_classes ?[]string
 }
 
-// scope parses `css_src` and scopes it to `component_name` (see the module doc).
+// scope is `css_src` with its rules scoped to `component_name` (see the module doc).
 // Malformed CSS (an unclosed `{` or string, a stray `}`) is an error with its
 // line and column.
-pub fn scope(component_name string, css_src string, opt ScopeOpt) !ScopedCss {
-	attr := scope_attr(component_name)
+pub fn scope(component_name string, css_src string, opt ScopeOpt) !string {
 	mut p := CssParser{
 		src: css_src
 	}
-	parsed := p.parse_list(false)!
-	nodes := scope_nodes(parsed, attr, opt.used_classes)
-	return ScopedCss{
-		component: component_name
-		attr:      attr
-		css:       render(nodes)
-		nodes:     nodes
-	}
+	return render(scope_nodes(p.parse_list(false)!, scope_attr(component_name), opt.used_classes))
 }
 
 fn scope_nodes(nodes []CssNode, attr string, used ?[]string) []CssNode {
@@ -261,98 +236,6 @@ fn compound_can_match(compound string, used []string) bool {
 		i++
 	}
 	return true
-}
-
-// --- bundling -----------------------------------------------------------------
-
-// bundle merges every component's scoped sheet into one stylesheet, in order.
-// An identical rule (same at-rule context, selectors and declarations) that
-// appears again LATER is emitted only once — at its last position. Dropping
-// the earlier copy is always cascade-safe: the later one, with equal
-// specificity, overrides everything the earlier one could.
-pub fn bundle(sheets []ScopedCss) Sheet {
-	mut flat := []FlatRule{}
-	for sc in sheets {
-		flatten(sc.nodes, [], mut flat)
-	}
-	// @charset and @import only count before every rule: hoist them (each once);
-	// other statements (`@layer a, b;` sets the layer order) stay where they are
-	mut head := []FlatRule{}
-	mut rest := []FlatRule{}
-	for f in flat {
-		if f.node.kind == .at_stmt && f.context.len == 0
-			&& at_name(f.node.prelude) in ['charset', 'import'] {
-			if !head.any(it.node.prelude == f.node.prelude) {
-				head << f
-			}
-		} else {
-			rest << f
-		}
-	}
-	mut last := map[string]int{}
-	for i, f in rest {
-		last[f.key()] = i
-	}
-	mut kept := head.clone()
-	for i, f in rest {
-		if f.node.kind == .at_stmt || last[f.key()] == i {
-			kept << f
-		}
-	}
-	return Sheet{
-		text:     render_flat(kept)
-		filename: 'app.css'
-	}
-}
-
-struct FlatRule {
-	context []string // enclosing at-rule preludes, outermost first
-	node    CssNode  // a rule, at_raw or at_stmt (with its nested children)
-}
-
-fn (f FlatRule) key() string {
-	return f.context.join('\x01') + '\x00' + render([f.node])
-}
-
-fn flatten(nodes []CssNode, ctx []string, mut out []FlatRule) {
-	for n in nodes {
-		if n.kind == .at_group {
-			mut c := ctx.clone()
-			c << n.prelude
-			flatten(n.children, c, mut out)
-		} else {
-			out << FlatRule{
-				context: ctx
-				node:    n
-			}
-		}
-	}
-}
-
-// render_flat writes flat rules back out, re-opening at-rule groups as the
-// context changes between consecutive rules.
-fn render_flat(rules []FlatRule) string {
-	mut b := strings.new_builder(256)
-	mut open := []string{}
-	for f in rules {
-		mut common := 0
-		for common < open.len && common < f.context.len && open[common] == f.context[common] {
-			common++
-		}
-		for open.len > common {
-			b.write_u8(`}`)
-			open = open[..open.len - 1].clone()
-		}
-		for k in common .. f.context.len {
-			b.write_string('${f.context[k]}{')
-			open << f.context[k]
-		}
-		b.write_string(render([f.node]))
-	}
-	for _ in open {
-		b.write_u8(`}`)
-	}
-	return b.str()
 }
 
 // render serializes nodes compactly.

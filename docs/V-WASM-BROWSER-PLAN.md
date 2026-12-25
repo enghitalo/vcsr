@@ -1,5 +1,10 @@
 # Making `v -b wasm -os browser` production-ready for vcsr
 
+> **A proposal of June 2026, about the vcsr of then.** `wasm/` and its `verify_abi`, phase 11
+> and its fixtures, `js_ffi.v` and the dashboard are gone: nothing that vcsr compiled used
+> them. The gate that this asks of vcsr is now [phase 07](../tests/phase_07_wasm_module_test.v),
+> which runs a module that V compiled, and `make examples`, in Chrome.
+
 > **For the implementer (an agent working inside the V repo).** This is an implementation brief for **V's native WebAssembly backend**.
 > - **Code you will change:** `vlib/v/gen/wasm/` — the byte emitter (`gen.v`, `mem.v`, `ops.v`, `asm.v`, `comptime.v`, `serialise/`) — and `vlib/wasm/` — the module/section encoder (`module.v`, `instructions.v`, `encoding.v`). You do **not** need the vcsr repo to write the backend; you need it only to run the convergence gate.
 > - **Line numbers are indicative, not pinned.** V's backend evolves, so every `file:NNN` here is only a hint and may not match your checkout — **locate each site by symbol/grep** (function and identifier names are stable) and never edit by blind line number. The symbol names are the truth; the line refs are just a starting point. (Don't pin this brief to a V version — it targets current/main V.)

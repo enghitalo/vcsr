@@ -59,9 +59,9 @@ exists for DOM demos. Measured feature coverage:
 | `-os browser` DOM via `fn JS.*(ptr,len)`                  | ⚠️        | the model is `(ptr,len)` through linear memory, **not externref**; and the bundled official example `change_color_by_id` **crashes the compiler** on today's master: `V panic: called function eprintln does not exist` (in `v_stable_sort`) |
 
 **Verdict.** Usable for hand-written numeric/leaf functions. It **cannot compile
-a real component framework** — the vcsr runtime (signals, slot tables, router,
-the `js`/`JsValue` substrate) is built from dynamic arrays, maps, closures, and
-interfaces, every one of which the backend rejects. DOM crosses as `(ptr,len)`,
+a real component framework** — the vcsr runtime (signals, slot tables, router)
+is built from dynamic arrays, maps, generics, and interfaces, every one of which
+the backend rejects. DOM crosses as `(ptr,len)`,
 not `externref`. The `-os browser` path is additionally unstable (official
 example crashes the compiler). **Not a candidate for vcsr today.**
 
@@ -197,10 +197,9 @@ scenario:
 So from C/clang (and therefore from V-via-clang) you can **pass** a DOM node
 across a boundary as `externref`, but you **cannot persist** it — not in a
 global, a struct, or a C-managed table. A DOM framework must cache node handles,
-so it needs the **integer handle table** bridge (`i32` index into a JS-side
-`Map<i32, JsValue>`) regardless of `externref` existing. That is why
-[WASM-ABI.md](WASM-ABI.md) makes `boundary_abi.dom` a declared choice and ships
-on `.handle_table` today.
+so it needs an **integer handle table** (an `i32` index into a list that the JS
+side keeps) regardless of `externref` existing. That is why a node is a number for
+a module of vcsr ([WASM-ABI.md](WASM-ABI.md#what-goes-across)).
 
 ### Component Model — not a browser feature
 
@@ -237,7 +236,7 @@ browser ready (WASM 3.0 baseline; "Safari floor" is the binding constraint).
 | Multi-value returns                                  | ❌                  | ✅                          | ✅                            | ✅ universal                                                                                  |
 | Memory64                                             | ❌                  | ✅ (`wasm64`)               | ✅                            | ⚠️ Chrome133/FF134, **not Safari** — feature-detect                                           |
 | WasmGC (managed heap)                                | ❌                  | ❌ (V uses linear memory)   | ❌ (clang uses linear memory) | ✅ Chrome119/FF120/Safari18.2 — but no C/V producer                                           |
-| Dynamic linking (MAIN/SIDE chunks)                   | ❌                  | ⚠️ manual `wasm-ld -shared` | ⚠️ manual                     | host-side; emulated by the JS loader                                                          |
+| Dynamic linking (MAIN/SIDE chunks)                   | ❌                  | ⚠️ manual `wasm-ld -shared` | ⚠️ manual                     | host-side: the JS that loads them gives each its place (vcsr has one module)                  |
 | Component Model                                      | ❌                  | ⚠️ host-side tooling only   | ⚠️ tooling only               | ❌ no browser runs components natively                                                        |
 | `instantiateStreaming`                               | ✅                  | ✅                          | ✅                            | ✅ **requires `Content-Type: application/wasm`** (vanilla `static_assets` sets it)            |
 
@@ -270,11 +269,9 @@ Two routes:
 
 1. **Callback model (portable).** The imported JS does the async work and, on
    resolution, **calls a wasm function back through `__indirect_function_table`**.
-   This is Go's `syscall/js` model and works in every browser today. It maps
-   directly onto vcsr's `boundary_abi.handle_table`: the Promise is just another
-   host handle, and you wire `promise.call('then', cb)` with `cb` living in the
-   shared table — the very mechanism phase 07 already requires for cross-chunk
-   closures (`closures_use_shared_table`).
+   This is Go's `syscall/js` model and works in every browser today. It is also how
+   an event reaches a module of vcsr: the page has a number for the listener, and
+   calls `vcsr_dispatch` with it ([WASM-ABI.md](WASM-ABI.md#events)).
 2. **JSPI** (suspend/resume the wasm stack to make async look sync). Per the §8
    browser survey it ships **by default only in Chrome 137**; Firefox/Safari are
    still flag/Tech-Preview — so **not portable**. Use the callback model; treat
@@ -296,14 +293,8 @@ real loopback `fetch` plus `localStorage`, in
 — and the body only lands after the host writes it into linear memory and calls
 the wasm callback via `table[1]`. **No JSPI involved.**
 
-**For vcsr:** the `js` FFI substrate the [DESIGN.md](DESIGN.md) defines
-(`get`/`set`/`call`/`new` over `JsValue`) already reaches _all_ of these
-uniformly — `global().get('localStorage').call('getItem', …)`,
-`global().call('fetch', …)`. No per-resource API is needed; what's needed is the
-substrate, the integer handle table (since `externref` can't persist — §3), and
-a callback dispatcher on the shared table. `fetch` is already named in
-[DESIGN.md](DESIGN.md) §1 and the `examples/spa` feature list, so the callback
-plumbing belongs in the runtime from the start.
+**For vcsr:** a component can't call any of these yet.
+[WEB-API-SUPPORT.md](WEB-API-SUPPORT.md) has what is there, and what the rest needs.
 
 ## §6. What this means for vcsr
 
@@ -313,11 +304,11 @@ plumbing belongs in the runtime from the start.
    reflect this.
 2. **DOM = integer handle table now, `externref` later.** Not a preference — a
    hard toolchain limit: `externref` cannot be stored from C (LLVM #141011, §3).
-   `boundary_abi.dom` stays a declared value so the frontend never changes when
-   the toolchain catches up (native browser backend, or clang externref-in-memory).
-3. **A WASI shim ships with the bundle.** The core imports ~45 WASI calls; budget
-   a small `wasi_snapshot_preview1` shim in `app.js` (the concept `wasm.js` is the
-   template).
+   Only `runtime/` knows that a node is a number, so only it changes when the
+   toolchain catches up (native browser backend, or clang externref-in-memory).
+3. **A WASI shim ships with the bundle.** V's C library asks for a system, and
+   `runtime/vcsr_host.js` answers
+   ([what it has](WASM-ABI.md#what-vs-library-asks-for)).
 4. **Reach for advanced proposals via C-in-V when needed.** SIMD kernels,
    threads, or a hand-written externref/handle shim can be dropped in as C and
    ride Path 2 — no V frontend change. Gate threads behind COOP/COEP.
@@ -326,9 +317,9 @@ plumbing belongs in the runtime from the start.
 6. **Set `application/wasm`** (vanilla's `static_assets` already does) or
    `instantiateStreaming` fails.
 
-The language-neutral contract these conclusions feed into is
-[WASM-ABI.md](WASM-ABI.md); the conformance spec is
-[phase 11](../tests/phase_11_abi_conformance_test.v).
+What the module and the page ask of each other, by these conclusions, is in
+[WASM-ABI.md](WASM-ABI.md), and [phase 07](../tests/phase_07_wasm_module_test.v) runs a
+module to check it.
 
 ---
 

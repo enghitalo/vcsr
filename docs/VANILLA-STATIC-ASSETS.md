@@ -66,22 +66,18 @@ vanilla, vcsr's job is purely to **emit a `dist/` that `static_assets` can
 consume**:
 
 - content-hashed asset names (`core.[hash].wasm`, `app.[hash].js`,
-  `app.[hash].css`, `route-<name>.[hash].wasm`) that match the `*.[hash].*`
-  immutable glob;
+  `app.[hash].css`) that match the `*.[hash].*` immutable glob;
 - an **unhashed `index.html`** entrypoint — the SPA fallback target, served
   `no-cache`;
-- precompressed `.br`/`.gz` siblings for the text/wasm assets;
-- a `manifest.json` that is vcsr's **own build record** (per-asset hash,
-  route→chunk map, preload hints) consumed by the JS loader and tooling.
+- precompressed `.br`/`.gz` siblings of each of them, in a release.
 
 > `static_assets` derives MIME, encoding, and cache policy from the files on disk
-> plus the glob — it does **not** read `manifest.json`. The manifest is vcsr's
-> internal record (and drives the loader/preload hints), not the server's header
-> source. Getting the *filenames and siblings* right is what makes vanilla serve
-> the bundle correctly.
+> plus the glob — it does **not** read `manifest.json`. That one is for a program that
+> puts the bundle on another server: the type of each file, whether its name has a hash
+> (so that it can be kept for good), its `integrity`, and the routes of the app.
 
-The phase-09 spec pins down this emit contract; phase-10 drives a built bundle
-through `static_assets` end-to-end to prove the two halves connect.
+[Phase 09](../tests/phase_09_vanilla_manifest_test.v) puts a built bundle in
+`static_assets`, and compares each answer with what the manifest says of that file.
 
 ## Acceptance criteria (now satisfied upstream)
 

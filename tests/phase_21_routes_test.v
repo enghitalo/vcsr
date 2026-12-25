@@ -91,16 +91,22 @@ mut:
 	queries []string
 }
 
+fn sees_the_path(ctx voidptr) {
+	mut seen := unsafe { &Seen(ctx) }
+	seen.paths << router.path()
+}
+
+fn sees_the_query(ctx voidptr) {
+	mut seen := unsafe { &Seen(ctx) }
+	seen.queries << router.query('q')
+}
+
 fn test_what_reads_the_address_follows_it() {
 	router.pages(['/*'])
 	router.visit('/a?q=1')
 	mut seen := &Seen{}
-	vcsr.effect(fn [mut seen] () {
-		seen.paths << router.path()
-	})
-	vcsr.effect(fn [mut seen] () {
-		seen.queries << router.query('q')
-	})
+	vcsr.effect_ctx(sees_the_path, voidptr(seen))
+	vcsr.effect_ctx(sees_the_query, voidptr(seen))
 	router.visit('/a?q=1') // the same: nothing to do
 	router.visit('/b?q=2')
 	router.back()
@@ -222,6 +228,22 @@ fn test_a_route_that_never_has_its_turn_is_an_error() {
 	}
 }
 
+// --- app.json ------------------------------------------------------------------------
+
+fn app_error(text string) string {
+	dir := os.join_path(apps, 'said')
+	os.mkdir_all(dir) or { panic(err) }
+	os.write_file('${dir}/app.json', text) or { panic(err) }
+	toolchain.app(dir) or { return err.msg().replace(apps, '…') }
+	return ''
+}
+
+fn test_app_json_says_nothing_that_is_not_read() {
+	assert app_error('{"name": "Songs", "routes": [{"path": "/", "component": "Home"}]}') == ''
+	assert app_error('{"title": "Songs"}') == '…/said/app.json: "title" says nothing here, only name and routes do'
+	assert app_error('{"routes": [{"path": "/", "component": "Home", "lazy": true}]}') == '…/said/app.json: "lazy" says nothing here, only path and component do'
+}
+
 // --- what is made of them ------------------------------------------------------------
 
 // app writes an app of these components, `struct body` by name, each with the template that
@@ -269,7 +291,7 @@ fn test_the_pages_are_a_component_that_vcsr_writes() {
 	made := os.read_file('${src}/routes.gen.v')!
 	assert made.contains("struct Routes {\nmut:\n\tpages &router.Pages = router.pages(['/', '/items/:id'])\n}")
 	assert made.contains("return r.pages.param(1, 'id')")
-	assert !toolchain.app(os.dir(src))!.routes[0].lazy
+	assert toolchain.app(os.dir(src))!.routes[1] == Route{'/items/:id', 'Item'}
 	// with no routes any more, it goes
 	os.rm('${src}/../app.json')!
 	toolchain.generate(src)!

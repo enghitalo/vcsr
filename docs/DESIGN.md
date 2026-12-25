@@ -1,50 +1,29 @@
 # vcsr design
 
-This is the self-contained design rationale for the compiler. It explains the
-two foundations (the FFI substrate and the embedded-HTML render model), the
-reactivity model, how code-splitting keeps first load small, and the contract
-with the [vanilla](https://github.com/enghitalo/vanilla) HTTP server.
+Why the compiler is as it is: how a module reaches the page, the embedded-HTML render model,
+the reactivity model, why an app is one module, and what it leaves to the
+[vanilla](https://github.com/enghitalo/vanilla) HTTP server.
 
-> Status: design + spec-first tests. The compiler is not implemented yet; the
-> `tests/` folder is the executable specification of the behavior below.
-
-## 1. The raw substrate: a tiny host-call FFI
+## 1. The way to the page: a function for each thing that a view does
 
 WebAssembly is a guest: by default it can touch nothing in the page — no DOM, no
-`fetch`, no `console`. So the one irreducible thing the toolchain must provide
-(everything else can be a library) is a **host-call FFI**: hold a reference to a
-host (JS) value and operate on it. It maps 1:1 to Go's `syscall/js.Value`:
+`fetch`, no `console`. All that it can call is what the page gives it as it starts. That can be
 
-```v
-pub type JsValue = ...            // opaque handle, lowered to a wasm externref
+- a few functions that can do anything: hold a value of the page, and `get`, `set`, `call` and
+  `new` on it. Go's `syscall/js` is that, and the rest is libraries on top;
+- a function for each thing that is done.
 
-pub fn global() JsValue
-pub fn (v JsValue) get(prop string) JsValue
-pub fn (v JsValue) set(prop string, val JsValue)
-pub fn (v JsValue) call(method string, args ...JsValue) JsValue
-pub fn (v JsValue) new(args ...JsValue) JsValue
-pub fn func(f fn (this JsValue, args []JsValue) JsValue) JsValue // export a closure
-// + string/number/bool conversions across the boundary
-```
+vcsr has the second, 25 functions that [WASM-ABI.md](WASM-ABI.md) goes through: clone this
+template, set the text of this node, wait for this event. A view does few kinds of things, and
+does them all the time, so each is one call with a number and a text. In the first way a text
+that changes is three: make a value of the text, `set` it, and give the value back. What vcsr's
+way does not give is the rest of the browser: a component can't call `fetch` yet
+([WEB-API-SUPPORT.md](WEB-API-SUPPORT.md)).
 
-This is the WASM equivalent of "JavaScript can touch the DOM." DOM bindings,
-`fetch`, reactivity, components, and templating are all **libraries** layered on
-top — so frameworks can compete and evolve without a language release. (Precedent:
-Rust's `wasm-bindgen` → `web-sys` → Yew/Leptos; Go's `syscall/js`.)
-
-Because DOM nodes are `externref` handles, they cross the WASM↔host boundary
-**without being serialized into linear memory** — no manual struct marshalling.
-
-> **`externref` is the target ABI, not yet what V emits.** Neither stock V path
-> lowers a host handle to `externref` today: `v -b wasm`'s browser interop is
-> `fn JS.*` passing `(ptr,len)` through linear memory, and the `v -cc clang` path
-> can't put `externref` in linear memory/structs (and clang still
-> [crashes on `__externref_t` at global scope — LLVM #141011, open](https://github.com/llvm/llvm-project/issues/141011)).
-> So vcsr ships on an **integer handle table** (an `i32` index into a JS-side
-> `Map<i32, JsValue>`) as the bridge, and migrates to `externref` when the
-> toolchain supports it — without touching the frontend. The boundary is a
-> declared value (`boundary_abi.dom`: `.externref` | `.handle_table`); see
-> [WASM-ABI.md](WASM-ABI.md).
+A node of the page is a **number** for the module: its place in a list that the page keeps. A
+wasm module can have a reference to it as well (`externref`), but not in its memory, where V
+has its structs and arrays, so what V compiles to can't keep one
+([why](WASM-PATHS-ANALYSIS.md#externref-on-clang-19--works-only-in-transit)).
 
 ## 2. The render model: embedded HTML, clone-and-patch
 
@@ -81,17 +60,17 @@ At runtime:
 1. The skeleton string is handed to the host **once** to build a `<template>`
    (one FFI call; the native parser does the structural work).
 2. Each instance is a single native `content.cloneNode(true)` — no per-node FFI.
-3. The runtime walks to the slot nodes once (caching their `externref` handles)
-   and binds them to signals.
+3. The runtime walks to the slot nodes once (and keeps their numbers) and binds them to
+   signals.
 
 So the only boundary crossings are: one parse, N clones, and one patch per
 *changed* slot — instead of one per *node*.
 
 This "register a static template once, clone it, patch only the holes" technique
 is established (lit-html, Solid's compiled templates). The synthesis here is
-doing it from WASM with the blueprints in the **data segment** and the holes
-bound through **`externref`**, so a guest language drives a fully client-side UI
-with near-zero marshalling.
+doing it from WASM with the blueprints in the **data segment** and the nodes of the
+holes as numbers, so a guest language drives a fully client-side UI and only the texts that
+change go across.
 
 ## 3. Reactivity: fine-grained signals, no Virtual DOM
 
@@ -110,52 +89,27 @@ build the dependency graph **at compile time** from the template, so a write
 updates only the exact slot nodes that read it — O(dependents), no diff, no
 per-frame allocation. There is no reconciler in the shipped binary.
 
-## 4. Scaling: core + per-route chunks over shared memory
+## 4. One module
 
-A single `app.wasm` holding dozens of routes is a slow first load (download +
-up-front compile, plus every route's embedded HTML in the data segment). The fix
-is code-splitting — which is trickier for WASM than JS because each module has
-its own linear memory and function table by default.
+All the pages of an app are in its one `core.wasm`. What they take, in a release of an app
+whose pages have a heading, a form, a list, an `@if` and two handlers each:
 
-**Architecture:**
+| Pages | `core.wasm` | with brotli |
+|---|---|---|
+| 1 | 74 KB | 25 KB |
+| 6 | 111 KB | 33 KB |
+| 21 | 182 KB | 40 KB |
+| 41 | 278 KB | 47 KB |
 
-```
-core.wasm      MAIN module: runtime + reactive + dom + router + SHARED
-               components + the landing route. Owns and EXPORTS the memory,
-               the indirect function table, the allocator.
-route-*.wasm   SIDE modules: one per lazy route, position-independent, IMPORT
-               core's memory/table/runtime; carry only their own templates and
-               route-local components; EXPORT mount()/unmount().
-```
+So a page adds 5 KB, of which half a KB goes over the network (these are alike, and pages that
+are not will compress less). The first one is V's runtime and vcsr's, for the most part.
 
-This is the Emscripten `MAIN_MODULE`/`SIDE_MODULE` + `dlopen` model. At load
-time a small dynamic-linker stub assigns each chunk a free region of the shared
-memory (`__memory_base`) and table (`__table_base`) and patches its GOT, so
-chunks coexist in one memory without colliding, and a closure created in a chunk
-lands in the shared table so core can call it. `externref` values (DOM nodes,
-callbacks) need no relocation at all. The emerging Component Model / module
-linking standard replaces the hand-written linker with a manifest.
-
-> **Splitting is roadmap; the MVP may ship a single module.** V does not drive
-> Emscripten-style MAIN/SIDE linking, so this needs either a manual `wasm-ld
-> -shared` step or the Component Model. The contract is pinned by
-> [phase 07](../tests/phase_07_wasm_linking_test.v) and
-> [WASM-ABI.md](WASM-ABI.md) so the frontend can stay fixed while the linking
-> mechanism lands later; a first release can emit one `app.wasm` and still serve
-> through the same vanilla `dist/`.
-
-**Why components aren't hurt by splitting:** a component used by ≥2 routes is
-hoisted into core (one copy, one `<template>` registered once, cached); a
-route-local component stays in its chunk. Because there is **one runtime and one
-shared heap** in core, a signal created in core and read in a chunk is the same
-object — reactivity crosses the boundary. The very thing that makes splitting
-safe (shared memory + one runtime + shared component templates in core) is what
-lets components survive it. Reuse and code-splitting reinforce each other.
-
-**Keeping first load instant:** stream the compile (`instantiateStreaming`),
-prefetch route chunks on intent (hover/viewport/idle), brotli-compress, and
-content-hash for long-term caching. A 60-route app then loads like a 1-route
-app; routes 2..60 arrive just-in-time.
+A module for each page, loaded when somebody goes there, would have to share the memory, the
+table of functions and the runtime with the first, or a signal could not go from one to the
+other. V compiles a whole program at a time, with a runtime of its own, and has no way to
+compile a part for another one to load. clang and `wasm-ld` can make such modules
+([dynamic linking](https://github.com/WebAssembly/tool-conventions/blob/main/DynamicLinking.md)),
+with no help from V on what goes where. For what there is to gain above, vcsr does not try.
 
 ## 5. The output, and the vanilla contract
 
@@ -166,14 +120,12 @@ built for.
 
 ```
 dist/
-├── index.html              empty <body>; loads the hashed loader
-├── app.[hash].js           streaming-instantiate loader + router + dynamic linker
-├── core.[hash].wasm        runtime + shared components + landing route
-├── route-<name>.[hash].wasm one per lazy route
-├── app.[hash].css          scoped, bundled stylesheet
-├── *.br / *.gz             precompressed siblings
-├── *.map                   source maps back to .v
-└── manifest.json           vcsr's build record: { hash, route?, preload } — drives the loader
+├── index.html              the page, with an empty <div id="app">
+├── app.[hash].js           the browser side of the module, which starts it
+├── core.[hash].wasm        the app: V's runtime, vcsr's, and the components with their styles
+├── app.[hash].css          the styles of the whole page, if it has any
+├── *.br / *.gz             precompressed siblings (in a release)
+└── manifest.json           what each file is, for a program that puts them on another server
 ```
 
 vanilla's `static_assets` module serves this `dist/` directly: it answers

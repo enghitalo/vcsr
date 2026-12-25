@@ -15,9 +15,6 @@ pub struct Route {
 pub:
 	path      string // its parts are texts, parameters (`:id`), and `*` at the end, for all that is left
 	component string
-	lazy      bool
-pub mut:
-	params []string // the names of its parameters (see plan)
 }
 
 // check is an error if one of the routes could not work, or would never have its turn.
