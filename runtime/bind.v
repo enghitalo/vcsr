@@ -388,7 +388,7 @@ mut:
 // in place of the one that was there.
 fn patch_if(p voidptr) {
 	mut b := unsafe { &IfBind(p) }
-	mut branch := b.pick(b.ctx)
+	branch := b.pick(b.ctx)
 	if branch == b.shown {
 		return
 	}
@@ -397,14 +397,12 @@ fn patch_if(p voidptr) {
 		b.row.dispose()
 		// taking a row off the page can run a handler somewhere else (a focused
 		// node that is removed fires `blur` and `focusout`). If that disposed
-		// the view this block is in, the anchor is gone too; if it triggered
-		// effects older than this one (a condition above, say), they go first;
-		// if it changed what the conditions read, the branch picked before it may
-		// not hold any more.
-		if b.gone || vcsr.yield_to_older() {
+		// the view this block is in, the anchor is gone too; if it triggered this
+		// block or effects older than it (a condition above, say), the branch
+		// picked before it may not hold any more.
+		if b.gone || vcsr.interrupted() {
 			return
 		}
-		branch = b.pick(b.ctx)
 	}
 	if branch < 0 {
 		return
@@ -446,28 +444,4 @@ pub fn bind_if_ctx(mut ins Instance, i int, ctx voidptr, pick fn (ctx voidptr) i
 		p:    voidptr(b)
 	}
 	ins.own.effects << vcsr.view_effect_ctx(patch_if, voidptr(b))
-}
-
-@[heap]
-struct ListBind {
-	node  NodeRef
-	ctx   voidptr
-	count fn (ctx voidptr) int = unsafe { nil }
-}
-
-// patch_list writes the live item count onto the @for anchor comment (the rows
-// render at roadmap 5; see list_anchor_text).
-fn patch_list(p voidptr) {
-	b := unsafe { &ListBind(p) }
-	dom_set_text(b.node, list_anchor_text(b.count(b.ctx)))
-}
-
-// bind_list_ctx keeps @for anchor `i`'s item count `count(ctx)` live.
-pub fn bind_list_ctx(mut ins Instance, i int, ctx voidptr, count fn (ctx voidptr) int) {
-	b := &ListBind{
-		node:  ins.own.slots[i]
-		ctx:   ctx
-		count: count
-	}
-	ins.own.effects << vcsr.view_effect_ctx(patch_list, voidptr(b))
 }

@@ -381,17 +381,17 @@ fn count_turn(order u64) int {
 	return vcsr_loops.last().turns
 }
 
-// yield_to_older is for an effect that lets handlers run in the middle of its
-// work: when what they wrote triggered older effects, it queues the running effect
-// again, after them, and returns true. The caller then stops there: what it was
-// about to do may rest on state those effects correct, or on a condition above it.
-pub fn yield_to_older() bool {
+// interrupted is for an effect that lets handlers run in the middle of its work: it
+// says whether what they wrote triggered the running effect itself, or one that goes
+// before it. The caller then stops there, because what it was about to do may rest on
+// a state that is over: the effect is queued, and starts again in its turn.
+pub fn interrupted() bool {
 	e := vcsr_effect_stack.last()
-	if vcsr_queue_head < vcsr_queue.len && vcsr_queue[vcsr_queue_head].order < e.order {
-		queue_effect(e)
-		return true
+	if vcsr_queue_head == vcsr_queue.len || vcsr_queue[vcsr_queue_head].order > e.order {
+		return false
 	}
-	return false
+	queue_effect(e)
+	return true
 }
 
 // run_tracked detaches `e` from its previous dependencies, then runs it as the
@@ -403,7 +403,7 @@ fn run_tracked(mut e Effect) {
 	for c in e.cleanups {
 		c.detach(c.sig, e)
 	}
-	e.cleanups = []
+	e.cleanups.clear()
 	// An effect always tracks its own reads, even when it is created or
 	// re-run from inside another effect's untracked region.
 	saved_untracked := vcsr_untracked

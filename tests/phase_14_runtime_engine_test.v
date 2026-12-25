@@ -9,7 +9,7 @@
 module main
 
 import vcsr { signal }
-import vcsr.runtime { SlotDesc, Template, View, bind_attr, bind_event, bind_event_ctx, bind_if_ctx, bind_list_ctx, bind_text, bind_text_ctx, bind_value, bind_value_ctx, to_str }
+import vcsr.runtime { SlotDesc, Template, View, bind_attr, bind_event, bind_event_ctx, bind_if_ctx, bind_text, bind_text_ctx, bind_value, bind_value_ctx, to_str }
 
 // The counter, exactly as codegen would emit it: two text slots reading one
 // signal + a click handler that writes it. The full clone → bind → patch loop.
@@ -71,10 +71,6 @@ fn test_attr_binding_follows_signal() {
 	assert dom.html().contains('<span class="off">')
 }
 
-// A @for slot is an ANCHOR: an empty comment in the container (what
-// slots/codegen emit, #28). Until roadmap item 5 renders its rows, the binding
-// keeps its expression live and shows it on the anchor; it never touches an
-// element (#16: a comment has no style or attributes).
 fn test_two_way_value_binding() {
 	mut name := signal('alice')
 	tpl := Template{
@@ -93,32 +89,6 @@ fn test_two_way_value_binding() {
 	ins.input(0, 'bob') // user types → writes back...
 	assert name.get() == 'bob'
 	assert ins.value_of(0) == 'bob' // ...and the value re-syncs
-}
-
-struct Count {
-mut:
-	n &vcsr.Signal[int]
-}
-
-fn count_n(ctx voidptr) int {
-	c := unsafe { &Count(ctx) }
-	return c.n.get()
-}
-
-fn test_for_anchor_shows_the_live_count() {
-	mut c := Count{
-		n: signal(2)
-	}
-	tpl := Template{
-		html:  '<ul><!----></ul>'
-		slots: [SlotDesc{ kind: .list, path: [], anchor: 0 }]
-	}
-	mut ins := tpl.instance()
-	bind_list_ctx(mut ins, 0, voidptr(&c), count_n)
-	dom := ins.view()
-	assert dom.html() == '<ul><!--@for 2--></ul>'
-	c.n.set(5)
-	assert dom.html() == '<ul><!--@for 5--></ul>'
 }
 
 // Text that follows an element must stay after it (ordered children), and a
@@ -713,6 +683,107 @@ fn test_a_block_disposed_while_its_row_leaves_stops() {
 	assert runtime.live_handles() == base
 }
 
+// Form is a row with a field, and the handlers it can leave through:
+//
+//	<section @focusout="left">
+//	  <div @if="open" @focusout="row_left"><p @if="edit"><input></p></div>
+//	</section>
+@[heap]
+struct Form {
+mut:
+	open     &vcsr.Signal[bool] = unsafe { nil }
+	edit     &vcsr.Signal[bool] = unsafe { nil }
+	other    &vcsr.Signal[int]  = unsafe { nil }
+	view     View
+	close    bool // `left` disposes the view
+	left     int
+	row_left int
+}
+
+const form_tpl = Template{
+	html:  '<section><!----></section>'
+	slots: [SlotDesc{ kind: .event, path: [], name: 'focusout' }, SlotDesc{
+		kind:   .cond
+		path:   []
+		anchor: 0
+	}]
+}
+
+const form_row_tpl = Template{
+	html:  '<div><!----></div>'
+	slots: form_tpl.slots
+}
+
+fn form_left(ctx voidptr) {
+	mut f := unsafe { &Form(ctx) }
+	f.left++
+	f.other.get()
+	if f.close {
+		f.view.dispose()
+	}
+}
+
+fn form_row_left(ctx voidptr) {
+	mut f := unsafe { &Form(ctx) }
+	f.row_left++
+}
+
+fn form_open(ctx voidptr) int {
+	mut f := unsafe { &Form(ctx) }
+	return if f.open.get() { 0 } else { -1 }
+}
+
+fn form_edit(ctx voidptr) int {
+	mut f := unsafe { &Form(ctx) }
+	return if f.edit.get() { 0 } else { 1 }
+}
+
+fn form_row(ctx voidptr, _ int) View {
+	mut ins := form_row_tpl.instance()
+	bind_event_ctx(mut ins, 0, ctx, form_row_left)
+	bind_if_ctx(mut ins, 1, ctx, form_edit, nest_edit_build)
+	return ins.view()
+}
+
+fn form() &Form {
+	mut f := &Form{
+		open:  signal(true)
+		edit:  signal(true)
+		other: signal(0)
+	}
+	mut ins := form_tpl.instance()
+	bind_event_ctx(mut ins, 0, voidptr(f), form_left)
+	bind_if_ctx(mut ins, 1, voidptr(f), form_open, form_row)
+	f.view = ins.view()
+	f.view.focus('input')
+	return f
+}
+
+// a row that leaves with the focus in it runs the handlers above it, never its own,
+// and what those read is no reason for the @if to run again
+fn test_a_row_that_leaves_runs_no_handler_of_its_own() {
+	mut f := form()
+	f.edit.set(false) // the inner row leaves, and the outer one is still there
+	assert f.row_left == 1 && f.left == 1
+	f = form()
+	f.open.set(false) // both leave
+	assert f.row_left == 0 && f.left == 1
+	assert f.other.subscriber_count() == 0
+	assert f.view.html() == '<section><!----></section>'
+}
+
+// a handler may dispose the whole view while one of its rows is leaving: the block
+// stops there, and nothing is left behind
+fn test_a_view_disposed_while_its_row_leaves_stops() {
+	base := runtime.live_handles()
+	mut f := form()
+	f.close = true
+	f.edit.set(false)
+	assert f.left == 1
+	assert f.open.subscriber_count() == 0 && f.edit.subscriber_count() == 0
+	assert runtime.live_handles() == base
+}
+
 // --- a condition guards its row -----------------------------------------------------
 
 // Guard is <section><p @if="on && items.len > 0">{{ items[0] }}</p></section>
@@ -761,6 +832,32 @@ fn test_a_condition_runs_before_the_row_it_guards() {
 	assert dom.html() == '<section><!----></section>'
 	g.items.set(['b'])
 	assert dom.html() == '<section><p>b</p><!----></section>'
+}
+
+fn guard_on(ctx voidptr) int {
+	mut g := unsafe { &Guard(ctx) }
+	return if g.on.get() { 0 } else { -1 }
+}
+
+fn guard_count(ctx voidptr) {
+	mut g := unsafe { &Guard(ctx) }
+	g.on.set(g.items.get().len > 0)
+}
+
+// the same when the condition is a signal that another effect keeps: the @if is
+// queued by that effect's write, behind the row's bindings, and still runs first
+fn test_a_condition_that_an_effect_keeps_runs_before_the_row() {
+	mut g := &Guard{
+		on:    signal(false)
+		items: signal(['a'])
+	}
+	vcsr.effect_ctx(guard_count, voidptr(g))
+	mut ins := mail_tpl.instance()
+	bind_if_ctx(mut ins, 0, voidptr(g), guard_on, guard_build)
+	dom := ins.view()
+	assert dom.html() == '<section><p>a</p><!----></section>'
+	g.items.set([]string{})
+	assert dom.html() == '<section><!----></section>'
 }
 
 // --- a loop through rows ------------------------------------------------------------

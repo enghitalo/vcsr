@@ -50,6 +50,8 @@ pub mut:
 	target_expr string           // @bind target
 	cond_expr   string           // @if condition
 	source_expr string           // @for source (the `items` in `item in items`)
+	item_name   string           // @for: what the row calls its item
+	index_name  string           // @for: what it calls the item's index ('' if it does not ask)
 	key_expr    string           // @for :key
 	handler     string           // @event handler expression
 	modifiers   []string         // @event modifiers, e.g. ['prevent']
@@ -118,7 +120,7 @@ fn compile_node(root ast.Node, scope string, ns string) !CompiledTemplate {
 // content `ns`) and appends any slots it contributes to `sl`.
 fn serialize(node ast.Node, path []int, scope string, ns string, mut sl []SlotDesc) !string {
 	if node.kind == .component {
-		return anchor_html // the root of a @for/@if row (the rows don't render yet)
+		return anchor_html // the root of a @for/@if row (see anchor_html)
 	}
 	mut s := '<' + node.tag
 	for a in node.attrs {
@@ -271,6 +273,8 @@ fn serialize(node ast.Node, path []int, scope string, ns string, mut sl []SlotDe
 					path:        path.clone()
 					anchor:      ai
 					source_expr: ea.source_expr
+					item_name:   ea.item_name
+					index_name:  ea.index_name
 					key_expr:    ea.key_expr
 					row:         compile_node(strip_each(child), scope, inner_ns)!
 				}

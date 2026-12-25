@@ -15,12 +15,14 @@ make examples                      # build all of them and check each in Chrome
 | [template-basics](template-basics) | the template language: mixed text, expressions in `{{ }}`, `@bind` on a void `<input>`, entities, whitespace | ✅ in Chrome ([screenshot](template-basics/screenshot.png)) |
 | [styling](styling) | component styles: scoped `.css` per component, `@media`, `@keyframes`, `class:` and `:class` bindings | ✅ in Chrome ([screenshot](styling/screenshot.png)) |
 | [conditional](conditional) | `@if` / `@else-if` / `@else`: blocks that come and go, a chain nested in a block, live bindings inside | ✅ in Chrome ([screenshot](conditional/screenshot.png)) |
+| [todo](todo) | `@for` with `:key`: rows that come, go and move with their elements, a list inside a row | ✅ in Chrome ([screenshot](todo/screenshot.png)) |
 | [serve-with-vanilla](serve-with-vanilla) | serving a built `dist/` with the [vanilla](https://github.com/enghitalo/vanilla) HTTP server via its `static_assets` module | ✅ (serves `testdata/fixture-app`) |
 | [spa](spa) | the *target* authoring experience: router + code splitting, a shared component, a store, lists, async fetch | ❌ illustrative — uses features still on the [roadmap](../docs/ROADMAP.md) |
 
 Edge cases that aren't worth an example live in
-[`testdata/template-edges`](../testdata/template-edges): `make test` and
-`make examples` check it natively and in Chrome too.
+[`testdata/template-edges`](../testdata/template-edges) and
+[`testdata/list-edges`](../testdata/list-edges): `make test` and `make examples`
+check them natively and in Chrome too.
 
 New examples land with the roadmap features they demonstrate, each with a
 screenshot in its README taken by

@@ -1,9 +1,8 @@
 <!-- The edge cases the review of PR #15 found (#16–#33). Both checks compare
      the render with ../expected.html. -->
 <main class="edges">
-  <!-- #16 #28: @if renders the branch that holds before its (empty) anchor;
-       @for mounts, and until its rows render (roadmap 5) its anchor shows the
-       live count -->
+  <!-- #16 #28: @if renders the branch that holds before its (empty) anchor, and
+       @for its rows (more on @for in ../../list-edges) -->
   <section class="if"><p @if="open">shown</p><button class="toggle" @click="toggle">toggle</button></section>
   <ul class="for"><li @for="x in items">{{ x }}</li></ul>
   <button class="add" @click="add">add</button>
@@ -52,7 +51,7 @@
   <style>.caps { color: {{ css }} }</style>
   <input class="typed" @bind="word" @input="typed"><p class="log">{{ log }}</p>
   <button class="go" @click="go('/about/${first.get()}')">go</button>
-  <ul class="range"><li @for="i in 0..n">{{ i }}</li></ul>
+  <ul class="range"><li @for="i in 0..n / 100">{{ i }}</li></ul>
   <p class="bom">&#xFEFF;{{ n }}</p>
 
   <!-- roadmap 4: an @if chain between text, with a comment and whitespace

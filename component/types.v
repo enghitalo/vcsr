@@ -1,0 +1,156 @@
+// The type of a list's items. The helpers of a @for's rows read the item from a
+// runtime.Row of its type, so the generated code has to name that type. The logic
+// file usually says it: the source is a field, a signal, a method, a range, or a
+// member of one of them whose struct the file declares. Where vcsr cannot tell
+// (the struct is in another file, or the expression is a longer one), it leaves the
+// type to V (see Loop.free).
+module component
+
+import vcsr.bind
+
+// Source is a @for source in the generated code.
+struct Source {
+	items string // the V expression that gives the items
+	typ   string // their type, or '' if vcsr cannot tell
+}
+
+// source_of resolves the @for source `expr` of a template in scope `sc`.
+fn (c &Component) source_of(expr string, sc Scope) !Source {
+	toks := bind.tokens(expr)
+	k := range_at(toks)
+	if k >= 0 { // `0..n` is no value in V, so the runtime makes its numbers
+		lo := c.qualify(toks[..k].map(it.text).join(''), true, sc).trim_space()
+		hi := c.qualify(toks[k + 2..].map(it.text).join(''), true, sc).trim_space()
+		return Source{'runtime.range(int(${lo}), int(${hi}))', 'int'}
+	}
+	items := c.qualify(expr, true, sc).trim_space()
+	typ := c.type_of(toks.filter(it.kind != .space), sc)
+	if typ.starts_with('map[') || bind.is_soft_keyword(typ) {
+		return error('@for in component ${c.name}: `${expr.trim_space()}` has type ${typ}, and the rows come from an array, or from a range like 0..n')
+	}
+	item := element(typ)
+	return Source{
+		items: if typ.starts_with('[') && !typ.starts_with('[]') { items + '[..]' } else { items } // a fixed array
+		typ:   if c.visible(item) { item } else { '' }
+	}
+}
+
+// visible reports whether the generated file, which imports only the runtime, can
+// name `typ`: it is a plain name, or arrays, maps and pointers of one, and that name
+// does not come from another module.
+fn (c &Component) visible(typ string) bool {
+	return bind.tokens(typ).all(if it.kind == .punct {
+		it.text in ['[', ']', '&']
+	} else {
+		it.text !in c.types.imported
+	})
+}
+
+// range_at is where the `..` of a range (`0..n`) is, or -1 for any other expression.
+fn range_at(toks []bind.Token) int {
+	mut depth := 0
+	for k in 0 .. toks.len {
+		if toks[k].kind != .punct {
+			continue
+		}
+		if toks[k].text in ['(', '[', '{'] {
+			depth++
+		} else if toks[k].text in [')', ']', '}'] {
+			depth--
+		} else if depth == 0 && toks[k].text == '.' && k + 1 < toks.len && toks[k + 1].text == '.' {
+			return k
+		}
+	}
+	return -1
+}
+
+// type_of is the type of an expression that is a name and what follows it: members,
+// calls, slices (`post.tags`, `open()`, `items.filter(!it.done)`, `rows[1..]`), or
+// '' for any other.
+fn (c &Component) type_of(toks []bind.Token, sc Scope) string {
+	if toks.len == 0 {
+		return ''
+	}
+	mut k := 1
+	mut typ := ''
+	name := toks[0].text
+	if l := sc.loop_of(name) {
+		typ = if name == l.item { l.typ } else { 'int' }
+	} else if c.is_field(name) {
+		typ = c.types.fields['${c.name}.${name}']
+		if signal_value(typ) != '' && !next_is_signal_api(toks, 0) {
+			typ = signal_value(typ)
+		}
+	} else if c.has_method(name) {
+		typ = c.types.returns['${c.name}.${name}']
+		if bind.next_is_call(toks, 0) {
+			k = after_call(toks, 1)
+		}
+	}
+	for k < toks.len && typ != '' {
+		if toks[k].text == '.' && k + 1 < toks.len {
+			called := bind.next_is_call(toks, k + 1)
+			typ = c.member_type(typ.trim_left('&'), toks[k + 1].text, called)
+			k = if called { after_call(toks, k + 2) } else { k + 2 }
+		} else if toks[k].text == '[' {
+			end := after_call(toks, k)
+			if range_at(toks[k + 1..end - 1]) < 0 {
+				typ = element(typ)
+			}
+			k = end
+		} else {
+			return ''
+		}
+	}
+	return typ
+}
+
+// member_type is the type of `.name` (or `.name(…)`) on a value of type `typ`.
+fn (c &Component) member_type(typ string, name string, called bool) string {
+	if !called {
+		return c.types.fields['${typ}.${name}']
+	}
+	if signal_value(typ) != '' && name in ['get', 'peek'] {
+		return signal_value(typ)
+	}
+	if typ.starts_with('[]') && name in ['filter', 'sorted', 'reverse', 'clone'] {
+		return typ
+	}
+	return c.types.returns['${typ}.${name}']
+}
+
+// after_call is the index past the bracket that closes the one at toks[at].
+fn after_call(toks []bind.Token, at int) int {
+	mut depth := 0
+	for k in at .. toks.len {
+		if toks[k].kind != .punct {
+			continue
+		}
+		if toks[k].text in ['(', '[', '{'] {
+			depth++
+		} else if toks[k].text in [')', ']', '}'] {
+			depth--
+			if depth == 0 {
+				return k + 1
+			}
+		}
+	}
+	return toks.len
+}
+
+// element is the type of the elements of an array (`[]int`, `[3]int`), or '' for any
+// other type.
+fn element(typ string) string {
+	return if typ.starts_with('[') { typ.all_after(']').trim_space() } else { '' }
+}
+
+// signal_value is the type a signal holds (`&Signal[[]Item]` → `[]Item`), or '' for
+// any other type.
+fn signal_value(typ string) string {
+	t := typ.trim_left('&')
+	if !t.starts_with('Signal[') && !t.starts_with('vcsr.Signal[') {
+		return ''
+	}
+	open := t.index_u8(`[`)
+	return t[open + 1..closing(t, open)].trim_space()
+}

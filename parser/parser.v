@@ -146,9 +146,9 @@ fn (mut p Parser) parse_element() !ast.Node {
 		foreign: foreign
 	}
 
-	mut item_name := ''
-	mut source_expr := ''
+	mut each := ast.Each{}
 	mut key_expr := ''
+	mut key_pos := 0
 	mut has_for := false
 	mut conds := 0 // @if, @else-if and @else on this element
 
@@ -215,9 +215,12 @@ fn (mut p Parser) parse_element() !ast.Node {
 				}
 				node.is_else = true
 			} else if rest == 'for' {
+				if has_for {
+					return error('<${tag}> at ${p.at(open)} has two @for: put one of them on a wrapper element')
+				}
 				has_for = true
-				item_name, source_expr = split_for(aval) or {
-					return error('malformed @for "${aval}" at ${p.at(apos)} (expected "item in source")')
+				each = split_for(aval) or {
+					return error('malformed @for "${aval}" at ${p.at(apos)} (expected "item in source" or "(i, item) in source")')
 				}
 			} else {
 				ev := rest.split('.')
@@ -245,6 +248,7 @@ fn (mut p Parser) parse_element() !ast.Node {
 			}
 			if rest == 'key' {
 				key_expr = aval
+				key_pos = apos
 			} else if is_comp {
 				node.props << ast.Prop{
 					name:  rest
@@ -285,10 +289,11 @@ fn (mut p Parser) parse_element() !ast.Node {
 	}
 	if has_for {
 		node.each = ast.Each{
-			item_name:   item_name
-			source_expr: source_expr
-			key_expr:    key_expr
+			...each
+			key_expr: key_expr
 		}
+	} else if key_expr != '' {
+		return error(':key on <${tag}> at ${p.at(key_pos)} needs a @for: it names the rows of a list')
 	}
 
 	if node.self_closing || (!is_comp && l in void_elements) {
@@ -343,27 +348,38 @@ fn (mut p Parser) drop_leading_newline() {
 	}
 }
 
-// split_for splits an @for value `item in source` around the first `in` with
-// whitespace on both sides; `item` must be a plain identifier, and the source
-// expression is kept as written.
-fn split_for(v string) ?(string, string) {
+// split_for reads an @for value: `item in source`, or `(i, item) in source` with
+// the item's index first, as in V's own `for`. The names are plain identifiers, and
+// the source expression is kept as written.
+fn split_for(v string) ?ast.Each {
 	t := v.trim_space()
 	mut i := 0
-	for i < t.len && !is_ws(t[i]) {
-		i++
+	if t.starts_with('(') {
+		i = index_of(t, ')', 0) + 1
+	} else {
+		for i < t.len && !is_ws(t[i]) {
+			i++
+		}
 	}
-	item := t[..i]
+	mut names := [t[..i]]
+	if t.starts_with('(') && i > 0 {
+		names = t[1..i - 1].split(',').map(it.trim_space())
+		if names.len != 2 {
+			return none
+		}
+	}
 	for i < t.len && is_ws(t[i]) {
 		i++
 	}
-	if !item.is_identifier() || !has_at(t, i, 'in') || i + 2 >= t.len || !is_ws(t[i + 2]) {
+	if names.any(!it.is_identifier()) || !has_at(t, i, 'in') || i + 2 >= t.len
+		|| !is_ws(t[i + 2]) {
 		return none
 	}
-	source := t[i + 2..].trim_space()
-	if source == '' {
-		return none
+	return ast.Each{
+		index_name:  if names.len == 2 { names[0] } else { '' }
+		item_name:   names.last()
+		source_expr: t[i + 2..].trim_space()
 	}
-	return item, source
 }
 
 fn (mut p Parser) parse_children(mut parent ast.Node, open int) ! {

@@ -1,6 +1,6 @@
 // The GENERATED edges.gen.v on the native mock: it renders exactly the markup
 // Chrome renders (../expected.html, checked there by ../check.mjs), its @if
-// chains show the branch that holds and its @for anchors follow their signals.
+// chains show the branch that holds and its lists follow their signals.
 module main
 
 import os
@@ -14,14 +14,14 @@ fn test_native_render_matches_the_browser() {
 	assert dom.html() == expected
 }
 
-fn test_if_rows_and_for_anchors_follow_their_signals() {
+fn test_if_and_for_rows_follow_their_signals() {
 	mut e := Edges{}
 	dom := e.view()
 	e.toggle()
 	e.add()
 	html := dom.html()
 	assert html.contains('<section class="if"><!----><button')
-	assert html.contains('<ul class="for"><!--@for 3--></ul>')
+	assert html.contains('<ul class="for"><li>a</li><li>b</li><li>c</li><!----></ul>')
 	e.first.set('<Grace>')
 	assert dom.html().contains('<p class="who">Hello, &lt;Grace&gt; Lovelace!</p>')
 	// the chain shows its @else row, the table row is gone, and the SVG rows

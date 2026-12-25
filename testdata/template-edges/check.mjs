@@ -26,8 +26,9 @@ export default async (page, { ok }) => {
   await page.click('#app .toggle');
   await page.click('#app .add');
   const after = await app();
-  ok(after.includes('<section class="if"><!----><button') && after.includes('<ul class="for"><!--@for 3--></ul>'),
-    '#16 #28: the @if row is gone, and the @for anchor follows its signal');
+  ok(after.includes('<section class="if"><!----><button')
+    && after.includes('<ul class="for"><li>a</li><li>b</li><li>c</li><!----></ul>'),
+    '#16 #28: the @if row is gone, and the list has a row more');
   ok(after.includes('<p class="chain">a <u>no Ada</u><!----> z</p>')
     && after.includes('<table class="rows"><tbody><!----></tbody></table>')
     && after.includes('<linearGradient gradientUnits="userSpaceOnUse"></linearGradient><!----></svg>'),
@@ -65,7 +66,7 @@ export default async (page, { ok }) => {
   // roadmap 4: `first` was written above, so the @if read both its signals again
   await page.click('#app .clear');
   ok(await page.evaluate(() => document.querySelector('#app .guard').innerHTML) === '<!---->'
-    && await page.evaluate(() => document.querySelector('#app .for').innerHTML) === '<!--@for 0-->',
+    && await page.evaluate(() => document.querySelector('#app .for').innerHTML) === '<!---->',
     'a condition runs before the row it guards: items[0] never runs on an empty list');
 
   await page.focus('#app .short input');

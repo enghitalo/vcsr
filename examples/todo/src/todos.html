@@ -1,0 +1,22 @@
+<section class="todos">
+  <h2>Todos <small class="left">{{ left }} left</small></h2>
+  <div class="new">
+    <input class="draft" @bind="draft" placeholder="What needs doing?">
+    <button class="add" @click="add">Add</button>
+  </div>
+  <div class="bar">
+    <button @for="name in tabs" class="tab" class:on="name == tab" @click="tab.set(name)">{{ name }}</button>
+    <button class="sort" @click="sort">Sort A–Z</button>
+  </div>
+  <ul class="list">
+    <li @for="(i, todo) in shown" :key="todo.id" class="todo" class:done="todo.done">
+      <button class="check" @click="toggle(todo.id)"><b @if="todo.done">✓</b></button>
+      <details>
+        <summary>{{ i + 1 }}. {{ todo.text }}</summary>
+        <ol class="steps"><li @for="step in todo.steps">{{ step }}</li></ol>
+      </details>
+      <button class="remove" @click="remove(todo.id)">×</button>
+    </li>
+  </ul>
+  <p @if="shown.len == 0" class="empty">Nothing here.</p>
+</section>

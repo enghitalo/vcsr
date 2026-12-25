@@ -44,9 +44,11 @@ pub:
 	expr string
 }
 
-// Keyed list render: @for="item in source" :key="key_expr".
+// Keyed list render: @for="item in source" or @for="(i, item) in source", with an
+// optional :key="key_expr".
 pub struct Each {
 pub:
+	index_name  string // '' without the index form
 	item_name   string
 	source_expr string
 	key_expr    string

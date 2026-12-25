@@ -170,6 +170,8 @@ fn test_free_idents_skips_literals_keywords_and_members() {
 	assert bind.free_idents('if on { a } else { b }') == ['on', 'a', 'b']
 	assert bind.free_idents('item.name in names') == ['item', 'names']
 	assert bind.free_idents('items.filter(it.done).len') == ['items']
+	assert bind.free_idents('items.sorted(a.n < b.n)') == ['items'] // V's names for the elements
+	assert bind.free_idents('a.sorted(b > a).len + b') == ['a', 'b']
 	assert bind.free_idents('0..n') == ['n']
 	assert bind.free_idents('`c` == r') == ['r']
 }

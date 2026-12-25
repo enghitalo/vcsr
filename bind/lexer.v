@@ -49,20 +49,34 @@ const keywords = ['as', 'asm', 'assert', 'atomic', 'break', 'const', 'continue',
 const soft_keywords = ['type', 'bool', 'string', 'rune', 'byte', 'u8', 'u16', 'u32', 'u64', 'usize',
 	'i8', 'i16', 'int', 'i32', 'i64', 'isize', 'f32', 'f64', 'voidptr', 'it']
 
+// is_reserved reports whether V keeps `name` for itself, so no variable can have it.
+pub fn is_reserved(name string) bool {
+	return name in keywords || name in soft_keywords
+}
+
 // is_soft_keyword reports whether `name` is one of soft_keywords.
 pub fn is_soft_keyword(name string) bool {
 	return name in soft_keywords
 }
 
-// it_methods are V's array methods whose argument sees the element as `it`.
-const it_methods = ['filter', 'map', 'any', 'all', 'count']
-
 // soft_keyword_is_syntax reports whether the soft keyword at toks[i] is V syntax
 // there rather than a reference: a builtin type name called as a cast
-// (`int(x)`), or `it` inside the argument of filter/map/any/all/count.
+// (`int(x)`), or an array element's `it`.
 pub fn soft_keyword_is_syntax(toks []Token, i int) bool {
-	if toks[i].text != 'it' {
-		return toks[i].text != 'type' && next_is_call(toks, i)
+	if toks[i].text == 'it' {
+		return is_element(toks, i)
+	}
+	return toks[i].text != 'type' && next_is_call(toks, i)
+}
+
+// is_element reports whether toks[i] is the name V gives to an element inside the
+// argument of an array method: `it` in filter/map/any/all/count, `a` and `b` in
+// sort/sorted.
+pub fn is_element(toks []Token, i int) bool {
+	methods := match toks[i].text {
+		'it' { ['filter', 'map', 'any', 'all', 'count'] }
+		'a', 'b' { ['sort', 'sorted'] }
+		else { return false }
 	}
 	mut depth := 0
 	for k := i - 1; k >= 0; k-- {
@@ -80,7 +94,7 @@ pub fn soft_keyword_is_syntax(toks []Token, i int) bool {
 				if toks[m].kind == .space {
 					continue
 				}
-				if toks[m].kind == .member && toks[m].text in it_methods {
+				if toks[m].kind == .member && toks[m].text in methods {
 					return true
 				}
 				break

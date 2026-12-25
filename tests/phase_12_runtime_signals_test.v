@@ -270,7 +270,8 @@ fn test_effect_triggered_by_its_own_run_runs_again_after_it() {
 	assert t.log == ['start 5', 'end 5']
 }
 
-// an effect that never settles is stopped, not run forever
+// an effect that never settles is stopped, not run forever, and only for the write
+// it did not settle on
 fn test_effect_that_never_settles_is_stopped() {
 	mut t := &Trail{
 		n:    signal(0)
@@ -279,6 +280,10 @@ fn test_effect_that_never_settles_is_stopped() {
 	effect_handle_ctx(sets_what_it_reads, voidptr(t))
 	assert t.log.len == 2 * 1001 // the first run and 1000 more, then it is stopped
 	assert t.n.peek() == 1001
+	t.log = []
+	t.stop = 0
+	t.n.set(7)
+	assert t.log == ['start 7', 'end 7']
 }
 
 // --- the order effects run in ------------------------------------------------------
@@ -321,6 +326,26 @@ fn test_a_write_inside_an_effect_keeps_the_order() {
 	o.log = []
 	o.a.set(2)
 	assert o.log == ['first 2', 'second 2', 'third 2 20']
+}
+
+fn reads_b_only(ctx voidptr) {
+	mut o := unsafe { &Order(ctx) }
+	o.log << 'b ${o.b.get()}'
+}
+
+// an effect that a run triggers goes before the younger ones that are waiting
+// already (as an @if goes before the bindings of the row it guards)
+fn test_a_triggered_effect_takes_its_place_in_the_queue() {
+	mut o := &Order{
+		a: signal(1)
+		b: signal(0)
+	}
+	effect_handle_ctx(first_writes_b, voidptr(o))
+	effect_handle_ctx(reads_b_only, voidptr(o))
+	effect_handle_ctx(second_reads_a, voidptr(o))
+	o.log = []
+	o.a.set(2)
+	assert o.log == ['first 2', 'b 20', 'second 2']
 }
 
 fn clamps_b(ctx voidptr) {
@@ -428,15 +453,18 @@ fn counts_down(ctx voidptr) {
 	}
 }
 
-// an effect that takes many runs to settle is not a loop
+// an effect that takes many runs to settle is not a loop, however many writes there
+// are: each write counts its turns from zero
 fn test_an_effect_that_settles_after_many_runs_finishes() {
 	mut o := &Order{
 		a: signal(0)
 		b: signal(0)
 	}
 	effect_ctx(counts_down, voidptr(o))
-	o.a.set(150)
-	assert o.a.peek() == 0
+	for _ in 0 .. 10 {
+		o.a.set(150)
+		assert o.a.peek() == 0
+	}
 }
 
 fn cart_drain(ctx voidptr) {
