@@ -8,7 +8,7 @@
   <table><tbody class="grid"><Cells @for="row in grid" :row="row" /></tbody></table>
   <select class="choice" @bind="choice"><Choice @for="c in choices" :value="c" /></select>
   <svg class="dots" viewBox="0 0 100 10"><Dot @for="row in grid" :x="row[0] * 10" /><Pic :size="n" /></svg><math><Term :up="n" type="half" /></math>
-  <p class="lives"><Life name="a" @tell="tell($event)" /><span @if="alive"><Life name="b" @tell="tell($event)" /><Wrap @for="kid in kids" :key="kid" :name="kid" @tell="tell($event)" /></span></p>
+  <p class="lives"><Life name="a" @tell="tell($event)" /><span @if="alive"><Keeper :id="n" @saved="tell('#' + $event.str())" /><Life name="b" @tell="tell($event)" /><Wrap @for="kid in kids" :key="kid" :name="kid" @tell="tell($event)" /></span></p>
   <!-- what they show is there no more by the time they leave -->
   <p class="first"><span @if="kids.len > 0"><Life :name="kids[0]" @tell="tell($event)" /><Saver :name="kids[0]" @saved="tell('=' + $event)" /><Guest :name="kids[0]" :all="names" :has="kids.len > 2" :spare="kids[2]" @tell="tell($event)" /></span></p>
   <p class="ticks"><Tick :on="large" :tags="kids" /><Tick @for="note in notes" :on="note.done" :tags="note.tags" /></p>
