@@ -169,6 +169,99 @@ fn test_parses_event_modifiers() {
 	ev := tree.root.events[0]
 	assert ev.name == 'submit'
 	assert ev.modifiers == ['prevent']
+	assert ev.keys == []
+	assert parse('<b @click.ctrl.shift.once="x">b</b>').root.events[0].modifiers == [
+		'ctrl',
+		'shift',
+		'once',
+	]
+	for event in ['keydown', 'keyup', 'keypress', 'click', 'dblclick', 'auxclick', 'contextmenu',
+		'wheel', 'drop', 'mousedown', 'pointerdown', 'touchstart', 'dragstart'] {
+		assert parse('<b @${event}.meta="x">b</b>').root.events[0].modifiers == ['meta'], event
+	}
+}
+
+// a key event also names keys, by what KeyboardEvent.key calls them
+fn test_parses_the_keys_of_an_event() {
+	ev := parse('<input @keydown.ctrl.enter.prevent.a.7.f12.esc.space.page-down="save">').root.events[0]
+	assert ev.name == 'keydown'
+	assert ev.modifiers == ['ctrl', 'prevent']
+	assert ev.keys == ['Enter', 'a', '7', 'F12', 'Escape', ' ', 'PageDown']
+	assert parse('<input @keyup.X="save">').root.events[0].keys == ['x'] // with shift or not
+	names := {
+		'enter':     'Enter'
+		'tab':       'Tab'
+		'esc':       'Escape'
+		'escape':    'Escape'
+		'space':     ' '
+		'up':        'ArrowUp'
+		'down':      'ArrowDown'
+		'left':      'ArrowLeft'
+		'right':     'ArrowRight'
+		'backspace': 'Backspace'
+		'delete':    'Delete'
+		'insert':    'Insert'
+		'home':      'Home'
+		'end':       'End'
+		'page-up':   'PageUp'
+		'page-down': 'PageDown'
+		'f1':        'F1'
+		'f9':        'F9'
+	}
+	for name, key in names {
+		assert parse('<input @keydown.${name}="save">').root.events[0].keys == [key], name
+	}
+}
+
+fn test_a_modifier_vcsr_does_not_know_is_an_error() {
+	expect_error('<div>\n  <input @keydown.entr="save"></div>', 'unknown modifier .entr', '@keydown.entr',
+		'line 2, col 10', 'keys such as .enter')
+	expect_error('<b @click.enter="x">b</b>', 'unknown modifier .enter', '@click takes', '.ctrl')
+	expect_error('<input @input.ctrl="x">', 'unknown modifier .ctrl') // it says nothing of keys
+	for key in ['f0', 'f01', 'f+1', 'f13', 'F1'] {
+		expect_error('<input @keydown.${key}="x">', 'unknown modifier .${key}')
+	}
+	expect_error('<input @keydown.?="x">', 'unknown modifier .?')
+	expect_error('<input @keydown.="x">', 'unknown modifier')
+	expect_error('<input @bind.lazy="x">', '@bind takes no modifiers')
+}
+
+// `.prevent` and `.stop` are worth something without a handler, the others are not
+fn test_an_event_may_only_prevent_or_stop() {
+	assert parse('<form @submit.prevent></form>').root.events[0].handler_expr == ''
+	assert parse('<b @click.stop>b</b>').root.events[0].modifiers == ['stop']
+	expect_error('<b @click.once>b</b>', '@click.once', 'handler')
+	expect_error('<b @="save">b</b>', '@="save"', 'which event', '@click="save"')
+}
+
+fn test_a_misspelt_else_if_is_not_an_event() {
+	for name in ['elseif', 'elif', 'else_if'] {
+		expect_error('<p><b @if="a">x</b><b @${name}="b">y</b></p>', '@${name}', '@else-if')
+	}
+}
+
+// what a signal cannot hold, or an element without a value, is refused here: it would
+// only fail in the browser
+fn test_bind_goes_on_a_field_a_signal_can_follow() {
+	for field in ['<input @bind="x">', '<input type="range" @bind="x">',
+		'<textarea @bind="x"></textarea>', '<select @bind="x"></select>',
+		'<color-picker @bind="x"></color-picker>'] {
+		assert parse(field).root.binding != none, field
+	}
+	expect_error('<p>\n <b @bind="x">b</b></p>', '@bind on <b>', 'line 2, col 2', 'form field')
+	expect_error('<input TYPE="FILE" @bind="x">', 'choose a file')
+	for button in ['submit', 'button', 'reset', 'IMAGE'] {
+		expect_error('<input type="${button}" @bind="x">', 'a button has no value')
+	}
+	for list in ['multiple', 'MULTIPLE', ':multiple="many"'] {
+		expect_error('<select ${list} @bind="x"></select>', 'several values')
+	}
+	expect_error('<p>\n <input @bind="x" @bind="y"></p>', '<input> at line 2, col 2 has two @bind')
+}
+
+fn test_only_the_user_chooses_a_file() {
+	expect_error('<p><input type="File" :Value="x"></p>', ':Value on <input> at line 1, col 4', 'choose a file')
+	assert parse('<input type="file" :accept="x">').root.attr_bindings.len == 1
 }
 
 fn test_parses_two_way_bind() {

@@ -1,0 +1,63 @@
+<!-- What the browser does when a user clicks, types or presses a key, and what a field holds
+     then (roadmap 6). Both checks do the steps of ../steps.txt here and compare what the page
+     shows with ../renders.txt. -->
+<main>
+  <!-- what a field starts with -->
+  <input type="Checkbox" class="caps" checked>
+  <textarea>two
+lines</textarea>
+  <select><option disabled>a</option><option>b</option></select>
+  <select><option selected>a</option><option selected>b</option><option>c</option></select>
+  <select class="many" multiple><option>a</option><option :selected="on">b</option><option :selected="on">c</option></select>
+  <select size="3"><option>a</option><option>b</option></select>
+
+  <!-- what a field makes of the text it is given -->
+  <textarea class="text" @bind="text"></textarea>
+  <input :value="text"><input type="number" :value="text"><input type="range" min="10" max="20" step="4" :value="text">
+  <input :type="if on { 'number' } else { 'text' }" :value="text"><input type="range" :min="if on { 0 } else { 10 }" :value="text"><input type="range" :step="if on { 1 } else { 4 }" :value="text">
+  <select :value="text"><option :value="first">a</option><option :selected="on">b</option></select>
+  <select><option>{{ text }}</option></select><input type="radio" value="m" @bind="text">
+  <select :value="text"><option>a</option><option><b>b</b>{{ if on { 'x' } else { 'y' } }}</option></select>
+  <button class="first" @click="first.set(text.get())">first</button>
+
+  <!-- boxes: a group of radio buttons is those of a name in one form -->
+  <p @input="say('input')" @change="say('change ' + $event.value)"><input type="radio" class="r1" name="r" value="1"><input type="radio" class="r2" name="r"><input type="radio" class="r3"><input type="radio" class="r4"><input type="checkbox" class="box"></p>
+  <form><input type="radio" class="r5" name="r"></form>
+
+  <!-- typing -->
+  <input class="few" type="number" :value="few" @input="at_most_five($event.value)">
+  <input class="echo" @bind="echo" @input="say(echo)" @keypress="say('key ' + $event.key)" @change="say('done ' + $event.value)">
+  <input class="no-a" @keypress.a.prevent="say('no a')">
+  <input class="no-0" :value="echo" @input="echo.set($event.value.trim_right('0'))">
+  <input type="number" class="half" step="any" @bind="half"><input type="number" class="same" step="any" @bind="half">
+
+  <!-- who hears of a click -->
+  <div @click="say('outer')">
+    <input class="kept" type="checkbox" @click.prevent="say('kept')">
+    <b class="both" @click.stop="say('one')" @click.shift="say('two')">both</b>
+    <b class="meta" @click.meta.stop="say('meta')">meta</b>
+    <b class="held" @click.ctrl.shift="say('both held')" @click.alt="say('alt')">held</b>
+    <li class="third" value="3" @click.stop="say('li' + $event.value)">third</li>
+    <a class="link" href="#there" @click.prevent.stop="say('link')">link</a>
+  </div>
+  <label class="far" for="far" @if="near" @click="near.set(false)">far</label><input id="far" type="checkbox">
+  <details :open="open"><summary class="sum">more</summary></details><button class="open" @click="open.set(true)">open</button>
+  <button class="on" @click="on.set(!on)">on</button><audio :muted="on"></audio><input type="checkbox" class="some" :indeterminate="on"><x-box :checked="on" :muted="on"></x-box>
+
+  <!-- what $event is: the event that runs the handler, again after another one ran -->
+  <p @input="say('typed ' + $event.value)" @click="say('value ' + $event.value)"><textarea class="area"></textarea><button class="seven" value="7">7</button><b class="none">none</b></p>
+  <select size="2"><option class="opt" value="v" selected @click="say('option ' + $event.value)">v</option></select>
+  <p @focusout="say($event.name)"><button class="gone" @if="here" @click="leave">gone</button></p>
+
+  <!-- what a form asks for before it is sent -->
+  <form @submit.prevent="say('sent')">
+    <input required readonly><input required disabled>
+    <input class="q1" required @invalid="say('q1')" @focus="say('in q1')"><input class="q2" required @invalid="say('q2')">
+    <input type="radio" name="g" required @invalid="say('g')"><input type="radio" class="g2" name="g" required>
+    <button class="ok">ok</button><button class="draft" formnovalidate>draft</button>
+  </form>
+  <form novalidate @submit.prevent="say('as is')"><input required><button class="as-is">ok</button></form>
+  <form @submit.prevent="say('two')"><input class="one"><input></form>
+  <form @submit.prevent="say('stuck')" @click="say('in stuck')"><input class="stuck"><button disabled>a</button><button>b</button></form>
+  <button class="clear" @click="log.set('')">clear</button><p>{{ log }}</p>
+</main>

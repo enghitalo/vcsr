@@ -27,10 +27,14 @@
 // -enable-globals (the effect stack is global).
 module runtime
 
+import strconv
+
 // SlotKind classifies a dynamic hole. Matches phase 02 / phase 04 exactly.
 pub enum SlotKind {
 	text    // an element's textContent follows an expression
 	attr    // an attribute value follows an expression (`name`)
+	flag    // a boolean attribute (`name`) is there while the expression is true
+	value   // :value of a form field: what it shows follows an expression
 	event   // a DOM event runs a handler (`name` = event, e.g. 'click')
 	bind    // two-way: value follows an expression AND writes back on input
 	cond    // @if: an anchor; the branch of the chain that holds renders before it
@@ -46,7 +50,9 @@ pub:
 	kind   SlotKind
 	path   []int // element-child-index path from the clone root
 	anchor int = -1 // >= 0: the slot is the anchor-th comment child of `path` (see slots.anchor_html)
-	name   string // attribute name (attr) or event name (event); else ''
+	name   string // attribute name (attr, flag) or event name (event); else ''
+	mods   string // event: its modifiers, e.g. `prevent stop`
+	keys   string // event: the keys it is for, one per line (`Enter`); '' for any
 }
 
 // Template is a compiled template (a component's, or a row's): the static
@@ -95,6 +101,116 @@ fn class_diff(old string, new string, owned string) ([]string, []string) {
 	return o.filter(it !in n && it !in keep), n.filter(it !in o)
 }
 
+// typed is the text a form field gave, as a value of the type of `like` (what the
+// signal it is bound to holds). A number the user has not finished (`-`, or nothing)
+// is 0, and one the type cannot hold is the nearest it can. An enum is read by the text
+// of its values or by their names, and a text that is neither leaves it as it was.
+pub fn typed[T](like T, text string) T {
+	$if T is string {
+		return text
+	} $else $if T is bool {
+		return text == 'true'
+	} $else $if T is f64 {
+		return nearest(text.f64(), 1.7976931348623157e+308)
+	} $else $if T is f32 {
+		return nearest(text.f32(), f32(3.4028234663852886e+38))
+	} $else $if T is $int && T !is rune {
+		return whole[T](text)
+	} $else $if T is $enum {
+		$for value in T.values {
+			if text == to_str(value.value) || text == value.name {
+				return value.value
+			}
+		}
+		return like
+	} $else {
+		$compile_error('@bind takes a signal of a string, a number, a bool or an enum')
+	}
+}
+
+// nearest is `x`, or as near to it as a number no further from 0 than `most` can be.
+fn nearest[T](x T, most T) T {
+	return if x > most {
+		most
+	} else if x < -most {
+		-most
+	} else if x == x {
+		x
+	} else {
+		T(0) // `nan`
+	}
+}
+
+// whole is the whole number `text` starts with, or as near to it as type T gets.
+fn whole[T](text string) T {
+	digits := text.trim_left('+-')
+	mut far := digits.u64() // from 0: a u64 stops at the most it can hold
+	if digits.contains_any('.eE') {
+		x := digits.f64()
+		far = if x < 18446744073709551616.0 { u64(x) } else { u64(18446744073709551615) }
+	}
+	above, below := reach[T]()
+	if text.starts_with('-') {
+		return T(u64(0) - if far > below { below } else { far })
+	}
+	return T(if far > above { above } else { far })
+}
+
+// reach is how far from 0 a whole number of type T can be, above it and below. An `int` has
+// 32 bits in the browser, so it has them in a native test too.
+fn reach[T]() (u64, u64) {
+	$if T is i8 {
+		return 0x7f, 0x80
+	} $else $if T is i16 {
+		return 0x7fff, 0x8000
+	} $else $if T is i64 {
+		return 0x7fff_ffff_ffff_ffff, 0x8000_0000_0000_0000
+	} $else $if T is u8 {
+		return 0xff, 0
+	} $else $if T is u16 {
+		return 0xffff, 0
+	} $else $if T is u64 {
+		return 0xffff_ffff_ffff_ffff, 0
+	} $else $if T is u32 || T is uint {
+		return 0xffff_ffff, 0
+	} $else {
+		return 0x7fff_ffff, 0x8000_0000
+	}
+}
+
+// already reports whether `text`, which the user is typing in a field, gives `v` as it is:
+// `2.` gives 2, and so does `2.5` to a signal of an int.
+fn already[T](text string, v T) bool {
+	$if T is string || T is bool || (T is $int && T !is rune) || T is $float || T is $enum {
+		return typed(v, text) == v
+	} $else {
+		return text == to_str(v)
+	}
+}
+
+// in_field is `v` as a form field holds it: a whole number has no `.0`, so it is the text of
+// an <option>2</option>.
+fn in_field[T](v T) string {
+	$if T is $float {
+		return to_str(v).trim_string_right('.0')
+	} $else {
+		return to_str(v)
+	}
+}
+
+// name_of is the name of an enum's value, which is another text for it if the enum has a
+// str() of its own. For any other type it is ''.
+fn name_of[T](v T) string {
+	$if T is $enum {
+		$for value in T.values {
+			if value.value == v {
+				return value.name
+			}
+		}
+	}
+	return ''
+}
+
 // to_str renders any bound value to text. Codegen wraps every text/attr/value
 // expression in this, so it is a no-op on strings and correct for the scalar
 // types bindings use (int/f64/bool). NOTE: a non-scalar operand (a struct/map)
@@ -105,6 +221,17 @@ fn class_diff(old string, new string, owned string) ([]string, []string) {
 pub fn to_str[T](v T) string {
 	$if T is string {
 		return v
+	} $else $if T is $float {
+		text := '${v}'
+		if !text.contains('e') || v >= 1e+21 || v <= -1e+21 {
+			return text
+		}
+		// V writes 1500000.0 as 1.5e+06, which is not how a page does
+		$if T is f32 {
+			return strconv.f32_to_str_l(v)
+		} $else {
+			return strconv.f64_to_str_l(v)
+		}
 	} $else {
 		return '${v}'
 	}

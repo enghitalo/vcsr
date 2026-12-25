@@ -13,6 +13,8 @@ import vcsr.parser
 pub enum SlotKind {
 	text    // patch an element's textContent, or the text node at an anchor
 	attr    // patch an attribute (`name`)
+	flag    // a boolean attribute (`name`): there while `expr` is true
+	value   // :value of a form field: what it shows follows `expr`
 	event   // addEventListener(`name`)
 	bind    // two-way bind to `target_expr`
 	cond    // @if: an anchor comment; `row` (or one of `elses`) renders before it
@@ -27,6 +29,21 @@ pub struct TextPart {
 pub:
 	is_expr bool
 	text    string // the literal text, or the expression source
+}
+
+// boolean_attributes are the HTML attributes that count by being there or not, whatever
+// their value: `disabled="false"` disables. (`indeterminate` is a property only, and
+// follows the same rule.) For any other, a bool is the text `true` or `false`, which is
+// what `aria-expanded` and `draggable` want.
+pub const boolean_attributes = ['allowfullscreen', 'async', 'autofocus', 'autoplay', 'checked',
+	'controls', 'default', 'defer', 'disabled', 'formnovalidate', 'hidden', 'indeterminate', 'inert',
+	'ismap', 'itemscope', 'loop', 'multiple', 'muted', 'nomodule', 'novalidate', 'open', 'playsinline',
+	'readonly', 'required', 'reversed', 'selected']
+
+// is_flag reports whether a bound attribute of `node` is there or not, as its expression
+// says. An SVG or MathML element has none that is.
+pub fn is_flag(node ast.Node, name string) bool {
+	return !node.foreign && name.to_lower() in boolean_attributes
 }
 
 // ANCHORS. Some holes aren't an element: a conditional block, a list, or an
@@ -56,6 +73,7 @@ pub mut:
 	pos         int              // @for: where its element starts in the template
 	handler     string           // @event handler expression
 	modifiers   []string         // @event modifiers, e.g. ['prevent']
+	keys        []string         // @event: the keys it is for, e.g. ['Enter'] (none: any)
 	row         CompiledTemplate // sub-template for cond/list
 	elses       []ElseBranch     // @if: the @else-if / @else branches that follow it
 }
@@ -146,6 +164,7 @@ fn serialize(node ast.Node, path []int, scope string, ns string, mut sl []SlotDe
 			name:      ev.name
 			handler:   ev.handler_expr
 			modifiers: ev.modifiers
+			keys:      ev.keys
 		}
 	}
 	for cb in node.class_bindings {
@@ -175,11 +194,22 @@ fn serialize(node ast.Node, path []int, scope string, ns string, mut sl []SlotDe
 			}
 			continue
 		}
+		// setAttribute lowercases an HTML attribute's name; SVG's keep their case
+		name := if node.foreign { ab.name } else { ab.name.to_lower() }
 		sl << SlotDesc{
-			kind: .attr
+			kind: if is_flag(node, name) {
+				SlotKind.flag
+			} else if !node.foreign && name == 'value' && node.tag.to_lower() in [
+				'input',
+				'select',
+				'textarea',
+			] {
+				SlotKind.value
+			} else {
+				SlotKind.attr
+			}
 			path: path.clone()
-			// setAttribute lowercases an HTML attribute's name; SVG's keep their case
-			name: if node.foreign { ab.name } else { ab.name.to_lower() }
+			name: name
 			expr: ab.expr
 		}
 	}

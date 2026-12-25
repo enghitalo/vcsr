@@ -188,6 +188,15 @@ fn test_free_idents_skips_literals_keywords_and_members() {
 	assert bind.free_idents('`c` == r') == ['r']
 }
 
+// `$event` is an identifier; any other `$name` is V's, and stays apart
+fn test_the_event_is_an_identifier() {
+	assert bind.free_idents('name.set($event.value)') == ['name', '$event']
+	assert bind.free_idents("say('\${$event.key}!')") == ['say', '$event']
+	assert bind.free_idents("say('$event')") == ['say']
+	assert '$event' !in bind.free_idents('go($events, $env("X"))')
+	assert bind.tokens('go($event)').map(it.text) == ['go', '(', '$event', ')']
+}
+
 fn test_free_idents_sees_inside_string_interpolation_and_past_escapes() {
 	assert bind.free_idents("'it\\'s' + w") == ['w']
 	assert bind.free_idents("'Hi \${name}, you have \${count + 1}' + tail") == ['name', 'count',

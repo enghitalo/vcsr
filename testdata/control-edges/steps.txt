@@ -1,0 +1,132 @@
+click .plain
+click .plain
+click .bold
+click .clear
+click .no-pointer
+click .no-mouse
+click .plain
+click .no-mouse
+click .off
+click .in-off
+click .clear
+click .legend
+click .legend-2
+click .p
+click .a
+click .box
+press .legend Space
+click .clear
+press .key Space
+press .key ctrl+Space
+press .key Enter
+press .key shift+Enter
+press .key ctrl+Enter
+press .key-down Space
+press .key-up Space
+press .key-press Space
+press .key-press Enter
+press .radio Space
+press .radio Enter
+click .clear
+click .for-button
+click .for-text
+click .for-off
+click .for-none
+click .in-label
+click .clear
+click .more
+click .second
+press .second Enter
+press .second Space
+press .more Space
+click .clear
+input .word second
+click .check
+input .choice a
+input .long more
+input .bound cd
+press .outside x
+press .outside Enter
+click .send
+click .reset
+click .reset
+input .kept word
+click .no-reset
+click .clear
+press .three a
+press .three b
+press .three c
+press .three d
+press .three Backspace
+press .three e
+press .three Delete
+press .three ctrl+a
+press .three x
+press .three ctrl+a
+press .three Backspace
+press .three Backspace
+input .three abcdef
+press .three-rows Enter
+press .three-rows a
+press .three-rows b
+press .three-rows c
+input .odd x
+press .odd y
+press .odd Enter
+press .fixed x
+press .fixed Backspace
+press .fixed Tab
+input .ink #ff8800
+input .mail a@b.c
+input .site http://a.b/?c=d
+input .day 2024-02-29
+input .at 2026-01-15T10:15
+input .at 2026-01-15T10:15:30.5
+input .clock 10:15:00
+click .clear
+press .going a
+press .going Enter
+click .free
+press .going b
+press .going Tab
+click .clear
+press .t1 Tab
+press .t2 Tab
+press .t3 x
+press .t3 y
+press .t3 Tab
+press .t4 Tab
+press .t5 Tab
+press .t6 Tab
+press .t7 Tab
+press .t8 Tab
+press .t13 shift+Tab
+press .t10 Tab
+click .t11
+press .t13 shift+Tab
+press .t10 shift+Tab
+press .t7 shift+Tab
+press .t6 shift+Tab
+press .t5 shift+Tab
+press .t4 shift+Tab
+press .t3 shift+Tab
+press .t2 shift+Tab
+press .t1 z
+click .clear
+type .caps xy
+click .in-button
+press .caps Tab
+input .week 2026-W53
+click .clear
+press .r2 shift+Tab
+click .pick-8
+click .pick-none
+press .r1 Tab
+press .r8 x
+press .r8 Tab
+press .two 1
+press .two 2
+press .two 3
+click .odd-type
+press .lone-box Enter
+press .lone-box Space

@@ -15,7 +15,9 @@ export function chromePath() {
 
 export function launchChrome() {
   const exe = chromePath();
+  // a page that still scrolls (the space bar does it) would move what the next step clicks
+  const still = '--disable-smooth-scrolling';
   return chromium.launch(exe
-    ? { executablePath: exe, headless: true, args: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage'] }
-    : { headless: true });
+    ? { executablePath: exe, headless: true, args: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', still] }
+    : { headless: true, args: [still] });
 }

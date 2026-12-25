@@ -21,14 +21,14 @@ fn (c &Component) source_of(expr string, sc Scope) !Source {
 	written := expr.trim_space()
 	k := range_at(toks)
 	if k >= 0 { // `0..n` is no value in V, so the runtime makes its numbers
-		lo := c.qualify(toks[..k].map(it.text).join(''), true, sc).trim_space()
-		hi := c.qualify(toks[k + 2..].map(it.text).join(''), true, sc).trim_space()
+		lo := c.qualify(toks[..k].map(it.text).join(''), true, sc)
+		hi := c.qualify(toks[k + 2..].map(it.text).join(''), true, sc)
 		if lo == '' || hi == '' {
 			return error('`${written}` is not a range: it needs both ends, like 0..n')
 		}
 		return Source{'runtime.range(int(${lo}), int(${hi}))', 'int'}
 	}
-	items := c.qualify(expr, true, sc).trim_space()
+	items := c.qualify(expr, true, sc)
 	typ := c.type_of(bare, sc)
 	if signal_value(typ) != '' {
 		return error('`${written}` is a signal, and the rows of a @for come from what it holds: ${written}.get()')
@@ -180,10 +180,15 @@ fn element(typ string) string {
 // signal_value is the type a signal holds (`&Signal[[]Item]` → `[]Item`), or '' for any
 // other type. The file may call vcsr something else: `import vcsr as ui`, `&ui.Signal[int]`.
 fn signal_value(typ string) string {
-	t := typ.trim_left('& ')
-	open := t.index_u8(`[`)
-	if open < 0 || t[..open].all_after('.') != 'Signal' || t[..open].contains_any('? ') {
+	open := typ.index_u8(`[`)
+	if open < 0 {
+		return ''
+	}
+	words := bind.tokens(typ[..open]).filter(it.kind != .space).map(it.text).join(' ')
+	name := words.trim_string_left('& ')
+	if name != 'Signal'
+		&& !(name.ends_with(' . Signal') && name.trim_string_right(' . Signal').is_identifier()) {
 		return '' // also for `?&vcsr.Signal[int]` and `fn () &vcsr.Signal[int]`
 	}
-	return t[open + 1..closing(t, open)].trim_space()
+	return typ[open + 1..closing(typ, open)].trim_space()
 }

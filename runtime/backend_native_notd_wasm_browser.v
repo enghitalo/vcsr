@@ -37,23 +37,28 @@ mut:
 	tag        string
 	text       string // text/comment content
 	attrs      map[string]string
-	raw        bool    // a raw-text element (script, style, …): html() writes its text as is
-	value      string  // form value (two-way bind)
-	children   []&Node // ordered: text, comment and element nodes
+	raw        bool      // a raw-text element (script, style, …): html() writes its text as is
+	field      FormField // what a form field holds (see fields_notd_wasm_browser.v)
+	children   []&Node   // ordered: text, comment and element nodes
 	parent     &Node = unsafe { nil }
 	refs       int                // handles a view holds on this node (see hold)
 	on         map[string][]fn () // event name → handlers, in order (closure form)
 	on_input   fn (v string) = unsafe { nil } // two-way input writer (closure form)
 	// what the bindings register (bind.v): listeners by (id, generation)
-	listeners map[string][]ListenerRef // event name → listeners, in order
-	writers   []ListenerRef            // two-way input writers
+	listeners map[string][]&ListenerRef // event name → listeners, in order
+	writers   []&ListenerRef            // two-way input writers
 }
 
 // ListenerRef names a listener in vcsr_listeners, as the host's DOM listener
-// does: by id and generation.
+// does: by id and generation. It has the modifiers the template wrote.
+@[heap]
 struct ListenerRef {
-	id  int
-	gen int
+	id   int
+	gen  int
+	mods []string
+	keys []string
+mut:
+	done bool // it was `.once`, and has run
 }
 
 // set_text sets a node's textContent like the DOM setter: a text or comment
@@ -119,16 +124,41 @@ fn dom_release_all(rs []NodeRef) {
 fn dom_set_text(r NodeRef, s string) {
 	mut n := node_of(r)
 	n.set_text(s)
+	n.show_select() // an option's text is its value
 }
 
 fn dom_set_attr(r NodeRef, name string, v string) {
 	mut n := node_of(r)
 	n.attrs[name] = v
+	if n.tag == 'option' {
+		n.show_select()
+	} else if name in limits {
+		n.show_again()
+	}
 }
 
-fn dom_set_value(r NodeRef, v string) {
+// dom_set_flag is a boolean attribute: there, or not.
+fn dom_set_flag(r NodeRef, name string, on bool) {
 	mut n := node_of(r)
-	n.value = v
+	n.set_flag(name, on)
+}
+
+// dom_set_value gives a form field what a binding makes it hold: `text`, which `name` says
+// too if it is not ''. `how` is the bits of bind.v.
+fn dom_set_value(r NodeRef, text string, name string, how int) {
+	mut n := node_of(r)
+	value := GivenValue{
+		text:   text
+		name:   name
+		number: how & how_number != 0
+	}
+	n.give(value, how)
+}
+
+// dom_typed is the text in a field while handlers run for what the user types in it.
+fn dom_typed(r NodeRef) ?string {
+	n := node_of(r)
+	return if n.is_typing() { n.holds() } else { none }
 }
 
 fn dom_toggle_class(r NodeRef, name string, on bool) {
@@ -137,17 +167,25 @@ fn dom_toggle_class(r NodeRef, name string, on bool) {
 }
 
 // dom_on is addEventListener: listener (id, gen) runs when `event` fires on the node.
-fn dom_on(r NodeRef, event string, id int, gen int) {
+fn dom_on(r NodeRef, event string, mods string, keys string, id int, gen int) {
 	mut n := node_of(r)
-	mut ls := n.listeners[event] or { []ListenerRef{} }
-	ls << ListenerRef{id, gen}
+	mut ls := n.listeners[event] or { []&ListenerRef{} }
+	ls << &ListenerRef{
+		id:   id
+		gen:  gen
+		mods: mods.fields()
+		keys: if keys == '' { []string{} } else { keys.split('\n') }
+	}
 	n.listeners[event] = ls
 }
 
 // dom_on_input makes (id, gen) a writer of the node's two-way value.
 fn dom_on_input(r NodeRef, id int, gen int) {
 	mut n := node_of(r)
-	n.writers << ListenerRef{id, gen}
+	n.writers << &ListenerRef{
+		id:  id
+		gen: gen
+	}
 }
 
 // dom_insert_before places the node right before `anchor`, in the anchor's
@@ -165,6 +203,7 @@ fn dom_insert_before(r NodeRef, anchor NodeRef) {
 	}
 	par.children.insert(par.index_of(at), n)
 	n.parent = par
+	par.show_select()
 }
 
 // dom_remove takes the node out of its parent (a no-op if it has none). Like
@@ -175,7 +214,11 @@ fn dom_remove(r NodeRef) {
 	if n.has_focus() {
 		blur()
 	}
+	par := n.parent
 	n.detach()
+	if par != unsafe { nil } {
+		par.show_select()
+	}
 }
 
 __global (
@@ -198,15 +241,22 @@ fn focus(n &Node) {
 		blur()
 	}
 	vcsr_focused = unsafe { n }
-	fire(n, 'focus')
-	fire(n, 'focusin')
+	vcsr_selected = false
+	for r in n.group() {
+		mut button := unsafe { r }
+		button.field.last = voidptr(r) == voidptr(n)
+	}
+	fire(n, name: 'focus')
+	fire(n, name: 'focusin')
 }
 
 fn blur() {
-	lost := vcsr_focused
+	mut lost := vcsr_focused
 	vcsr_focused = unsafe { nil }
-	fire(lost, 'blur')
-	fire(lost, 'focusout')
+	finish(mut lost)
+	lost.field.kept = false
+	fire(lost, name: 'blur')
+	fire(lost, name: 'focusout')
 }
 
 // has_focus reports whether the focused node is `n` or inside it.
@@ -279,7 +329,7 @@ pub fn bind_event(mut ins Instance, i int, handler fn ()) {
 pub fn bind_value(mut ins Instance, i int, get fn () string, set fn (v string)) {
 	mut n := node_of(ins.own.slots[i])
 	ins.own.effects << vcsr.view_effect(fn [mut n, get] () {
-		n.value = get()
+		n.give(GivenValue{ text: get() }, how_bound)
 	})
 	n.on_input = set
 }
@@ -312,14 +362,57 @@ pub fn styles() []string {
 // --- host-event entry points (what a test drives) ------------------------------
 
 // events that do not bubble: only the listeners of the node they fire on run
-const no_bubble = ['focus', 'blur', 'mouseenter', 'mouseleave', 'load', 'error', 'scroll']
+const no_bubble = ['focus', 'blur', 'mouseenter', 'mouseleave', 'pointerenter', 'pointerleave',
+	'load', 'error', 'scroll', 'toggle', 'invalid']
 
-// fire dispatches `event` on `target` the way the DOM does: the listeners of
+// RunningEvent is what the handlers that are running are for.
+struct RunningEvent {
+	event  vcsr.DomEvent
+	target &Node = unsafe { nil } // the node it fired on
+	// even if other events fire meanwhile:
+	typing  &Node = unsafe { nil } // the field the user is typing in
+	clicked &Node = unsafe { nil } // what they clicked
+}
+
+__global (
+	vcsr_now RunningEvent
+)
+
+// begin makes event `e`, fired on `target`, the one whose handlers are running. It returns
+// the one before, to put back when they are done.
+fn begin(target &Node, e vcsr.DomEvent) RunningEvent {
+	outer := vcsr_now
+	vcsr_now = RunningEvent{
+		event:   e
+		target:  unsafe { target }
+		typing:  if e.name == 'input' { unsafe { target } } else { outer.typing }
+		clicked: if e.name == 'click' { unsafe { target } } else { outer.clicked }
+	}
+	return outer
+}
+
+// event is the event whose handler is running: `$event` in a template. Its value is that of
+// the field or the button it fired on, or in.
+pub fn event() vcsr.DomEvent {
+	target := vcsr_now.target
+	if target == unsafe { nil } {
+		return vcsr.DomEvent{}
+	}
+	field := target.closest(with_value)
+	return vcsr.DomEvent{
+		...vcsr_now.event
+		value:   if field == unsafe { nil } { '' } else { field.holds() }
+		checked: target.tag == 'input' && target.is_on()
+	}
+}
+
+// fire dispatches event `e` on `target` the way the DOM does: the listeners of
 // the target run, then (for an event that bubbles) those of each ancestor, as
 // they were when the event fired. A listener a previous one freed (its view
-// was disposed) does not run.
-fn fire(target &Node, event string) {
-	run_path(event_path(target, event), event)
+// was disposed) does not run. Like dispatchEvent, it returns false if one of them
+// prevented what the browser does by itself.
+fn fire(target &Node, e vcsr.DomEvent) bool {
+	return run_path(event_path(target, e.name), e)
 }
 
 // event_path is the nodes `event` visits when it fires on `target`: the target,
@@ -334,50 +427,63 @@ fn event_path(target &Node, event string) []&Node {
 	return path
 }
 
-fn run_path(path []&Node, event string) {
-	for n in path {
-		for h in n.on[event] or { []fn (){} } {
+fn run_path(path []&Node, e vcsr.DomEvent) bool {
+	if path.len == 0 {
+		return true
+	}
+	outer := begin(path[0], e)
+	mut allowed := true
+	for i, n in path {
+		for h in n.on[e.name] or { []fn (){} } {
 			h() // closure handler
 		}
-		for l in n.listeners[event] or { []ListenerRef{} } {
+		mut stopped := false
+		for mut l in n.listeners[e.name] or { []&ListenerRef{} } {
+			if !l.wants(e, voidptr(n) == voidptr(path[0])) {
+				continue
+			}
+			l.done = 'once' in l.mods
+			allowed = allowed && 'prevent' !in l.mods
+			stopped = stopped || 'stop' in l.mods
 			run_listener(l.id, l.gen)
 		}
+		if i == 0 && e.name == 'change' {
+			mut field := unsafe { n }
+			field.correct()
+		}
+		if stopped {
+			break
+		}
 	}
+	vcsr_now = outer
+	return allowed
 }
 
-// type_into is a user typing `v` into a two-way-bound node: the value changes,
-// its writers run, then an `input` event fires (codegen registers @bind before
-// the element's own @input handlers, so the writer runs first, as here).
-// The event's path is set before the writers run: they may take the node off the
-// page, and the event still bubbles to the ancestors it had.
-fn type_into(mut n Node, v string) {
-	path := event_path(n, 'input')
-	n.value = v
-	if n.on_input != unsafe { nil } {
-		n.on_input(v) // closure writer
-	}
-	for w in n.writers {
-		run_input_listener(w.id, w.gen, v)
-	}
-	run_path(path, 'input')
+// wants reports whether the listener's modifiers let `e` through. `own` is whether it
+// fired on the listener's own node.
+fn (l &ListenerRef) wants(e vcsr.DomEvent, own bool) bool {
+	return !l.done && (own || 'self' !in l.mods) && (e.ctrl || 'ctrl' !in l.mods)
+		&& (e.shift || 'shift' !in l.mods) && (e.alt || 'alt' !in l.mods)
+		&& (e.meta || 'meta' !in l.mods)
+		&& (l.keys.len == 0 || (if e.key.len == 1 { e.key.to_lower() } else { e.key }) in l.keys)
 }
 
 // dispatch fires `event` on slot `i` — what the host's event bridge does when
 // a real DOM event arrives.
 pub fn (mut ins Instance) dispatch(i int, event string) {
-	fire(node_of(ins.own.slots[i]), event)
+	fire(node_of(ins.own.slots[i]), name: event)
 }
 
 // input simulates a user typing into slot `i`.
 pub fn (mut ins Instance) input(i int, v string) {
 	mut n := node_of(ins.own.slots[i])
-	type_into(mut n, v)
+	n.type_text(v)
 }
 
 // value_of reads a slot element's current value — what the host reads off the
 // DOM node (form value isn't serialized into html()).
 pub fn (ins Instance) value_of(i int) string {
-	return node_of(ins.own.slots[i]).value
+	return node_of(ins.own.slots[i]).holds()
 }
 
 // --- the native mock DOM ----------------------------------------------------

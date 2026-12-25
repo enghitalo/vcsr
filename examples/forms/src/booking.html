@@ -1,0 +1,21 @@
+<section class="booking">
+  <h2>Book a table</h2>
+  <form class="form" @submit.prevent="book" @keydown.esc="clear">
+    <label class="wide">Name <input class="name" @bind="name" placeholder="Who is it for?"></label>
+    <label>Guests <input class="guests" type="number" min="1" max="12" @bind="guests"></label>
+    <label>Time <select class="time" @bind="time"><option @for="t in times" :disabled="t in full">{{ t }}</option></select></label>
+    <label>Deposit per guest <input class="deposit" type="number" min="0" step="0.5" @bind="deposit"></label>
+    <label>Voucher <input class="voucher" :value="voucher" @input="voucher.set($event.value.to_upper())"></label>
+    <fieldset class="wide">
+      <legend>Where</legend>
+      <label @for="p in places" class="place"><input type="radio" name="place" :value="p" @bind="place"> {{ p }}</label>
+    </fieldset>
+    <label class="wide asks"><input type="checkbox" @bind="asks"> We have a request</label>
+    <textarea @if="asks" class="wide request" rows="2" @bind="request" placeholder="A high chair, no nuts…"></textarea>
+    <p class="total">Deposit: <b>{{ total }}</b></p>
+    <button class="book" :disabled="!ready">Book</button>
+  </form>
+  <ul class="booked">
+    <li @for="(i, line) in booked">{{ line }} <button class="cancel" @click="cancel(i)">Cancel</button></li>
+  </ul>
+</section>

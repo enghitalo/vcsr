@@ -1,0 +1,56 @@
+<!-- The edge cases of events and form fields (roadmap 6). Both checks do the steps of
+     ../steps.txt here and compare what the page shows with ../renders.txt. -->
+<main class="forms">
+  <!-- @bind: fields of each kind, and signals of each type -->
+  <form class="fields" @submit.prevent="say('submit ' + name)">
+    <input class="name" @bind="name" @keydown.enter="say('enter')" @change="say('change ' + $event.value)">
+    <input class="age" type="number" @bind="age">
+    <input class="price" type="number" step="0.01" @bind="price">
+    <label><input class="agree" type="checkbox" @bind="agree"> <i class="terms">terms</i></label>
+    <label @for="s in sizes"><input type="radio" name="size" :class="s.str()" :value="s" @bind="size">{{ s }}</label>
+    <select class="color" @bind="color"><option :value="first">first</option><option>{{ second }}</option><option @for="c in colors" :value="c">{{ c }}</option></select>
+    <select class="count" @bind="count"><optgroup label="few"><option>1</option><option>2</option></optgroup><option>3</option></select>
+    <textarea class="notes" @bind="notes"></textarea>
+    <input class="level" type="range" :max="max" @bind="level">
+    <button class="send" :disabled="name == '' || !agree">send</button>
+    <p class="state">{{ name }}|{{ age + 1 }}|{{ price * 2 }}|{{ agree }}|{{ size }}|{{ color }}|{{ count * 10 }}|{{ notes.len }}|{{ level }}</p>
+  </form>
+  <p><button class="reset" @click="reset">reset</button><button class="wide" @click="max.set(max + 500)">max {{ max }}</button><button class="rename" @click="rename">rename</button></p>
+
+  <!-- a field that follows the state without @bind, in forms with one field and with one that is required -->
+  <form class="alone" @submit.prevent="say('alone')"><input class="code" :value="code" @input="set_code($event.value)"></form>
+  <form class="strict" @submit.prevent="say('strict')"><input class="need" required><button class="go">go</button></form>
+  <select class="unit" @change="set_unit($event.value)"><option :selected="unit == 'g'">g</option><option :selected="unit == 'kg'">kg</option><option>none</option></select>
+
+  <!-- a form that closes itself, while its field has the focus -->
+  <button class="open-brief" @click="brief.set(true)">brief</button>
+  <div @focusout="say('out:' + $event.value)"><form class="brief" @if="brief" @submit.prevent="say('brief')" @change="say('changed')"><input class="word" @bind="code" @keydown.esc="brief.set(false)"><button class="end" @click="brief.set(false)">end</button></form></div>
+
+  <!-- boolean attributes come and go; for others, a bool is a text -->
+  <button class="busy" @click="busy.set(!busy)">busy</button>
+  <p :hidden="busy" :aria-busy="busy">idle</p>
+  <input class="req" :required="busy" :readonly="!busy" :value="age">
+  <fieldset :disabled="busy"><button class="in-set" @click="say('in set')">x</button></fieldset>
+  <input class="stuck" type="checkbox" :checked="busy" @change="refused">
+  <button class="show" :aria-expanded="open" @click="open.set(!open)">details</button>
+  <details :open="open"><summary class="sum">more</summary>text</details>
+
+  <!-- modifiers -->
+  <div class="outer" @click="say('outer')">
+    <button class="stop" @click.stop="say('stop')">stop</button>
+    <button class="once" @click.alt.once="say('once')">once</button>
+    <button class="self" @click.self="say('self')">not on the b: <b class="in-self">b</b></button>
+    <a class="link" href="#gone" @click.prevent.stop="say('link')">link</a>
+    <span @click.stop><i class="quiet">nothing</i></span>
+    <button class="held" @click.ctrl.stop="say('ctrl')">ctrl</button>
+    <input class="fixed" type="checkbox" @click.prevent.stop="say('fixed')">
+    <input class="a" type="radio" name="ab" checked><input class="b" type="radio" name="ab" @click.prevent.stop="say('b')">
+  </div>
+  <input id="sub" class="sub" type="checkbox" @input="say('input ' + $event.checked.str())" @change="say($event.name)"><label class="for-sub" for="sub">sub</label>
+  <input class="keys" @keydown.esc.up.x="say('key')" @keydown.ctrl.s.prevent="say('save')" @keyup="pressed($event)">
+
+  <!-- fields in rows -->
+  <ul class="lines"><li @for="line in lines" :key="line.id"><input type="checkbox" class="done" :checked="line.done" @change="toggle(line.id, $event.checked)"><input class="text" @bind="line.text"><input class="qty" type="number" @bind="line.qty"><button class="drop" @click="lines.set(lines.filter(it.id != line.id))">{{ line.text.get() }}{{ line.qty.get() * 2 }}</button></li></ul>
+  <button class="clear" @click="log.set('')">clear</button>
+  <p class="log">{{ log }}</p>
+</main>

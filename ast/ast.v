@@ -25,11 +25,12 @@ pub:
 }
 
 // An event handler: @name[.modifiers]="handler_expr".
-pub struct Event {
+pub struct EventBinding {
 pub:
 	name         string   // e.g. 'click', 'submit'
-	handler_expr string   // e.g. 'inc' or 'remove(item.id)'
+	handler_expr string   // e.g. 'inc' or 'remove(item.id)'; '' if the modifiers are all it is for
 	modifiers    []string // e.g. ['prevent'] for @submit.prevent
+	keys         []string // the keys a keyboard event is for, e.g. ['Enter'] for @keydown.enter; none: any key
 }
 
 // Two-way binding: @bind="signal".
@@ -80,7 +81,7 @@ pub mut:
 	expr           string         // for .interpolation nodes
 	attrs          []Attr         // static attributes (elements)
 	attr_bindings  []AttrBinding  // :name="expr" (elements)
-	events         []Event        // @name handlers
+	events         []EventBinding // @name handlers
 	binding        ?Binding       // @bind
 	cond           ?Cond          // @if, @else-if
 	is_else        bool           // @else / @else-if: a later branch of the previous sibling's @if

@@ -67,23 +67,29 @@ declares.
 | Feature | Syntax (in `.html`) |
 |---|---|
 | Interpolation | `{{ expr }}` |
-| Event | `@click="handler"` / `@click="count.set(0)"`, modifiers `@submit.prevent` |
-| Two-way bind | `@bind="signal"` |
+| Attribute | `:href="url"`; a boolean one is there or not: `:disabled="!ready"` |
+| Event | `@click="handler"` / `@click="count.set(0)"`; `$event` is what happened (a `vcsr.DomEvent`) |
+| Event modifiers | `@submit.prevent`, `.stop`, `.once`, `.self`; keys: `@keydown.enter`, `@click.ctrl` |
+| Two-way bind | `@bind="signal"` on any form field, in the signal's type (string, number, bool, enum) |
 | Conditional | `@if="cond"`, then `@else-if="cond"` / `@else` on the next siblings |
 | List | `@for="item in items"`, or `@for="(i, item) in items"` with the index, + `:key="item.id"` |
 | Dynamic class | `class:done="item.done"` |
 | Static prop | `<Button label="ok" />` |
 | Bound prop | `<Button :label="name" @click="inc" />` |
 
-All identifiers resolve against the component struct (the implicit `self`). vcsr
-type-checks them against the struct's fields/methods at build time; an unknown
-reference or a wrong type is a build error.
+All identifiers resolve against the component struct (the implicit `self`), and a mistake
+is a build error with the line of the template. vcsr says what it can tell from the logic
+file: a name that is no field or method, a `@bind` to what is not a signal or to a signal
+that no field can write, a condition that is not a `bool`, a handler that needs arguments.
+Where it cannot tell a type (the struct is in another file, or the expression is a longer
+one), V does, when it compiles the generated file.
 
-V 0.5.3 takes a type of the app for one of the runtime's if both have the same name,
-and stops with an error. So with that version, what a signal or a list holds cannot have
-the name of any type in `signal.v` or in `runtime/`: `App`, `Block`, `Component`, `Effect`,
-`Node`, `Signal`, `Template` and `View` are the ones an app is likely to use. With V's
-master it can.
+V 0.5.3 takes a type of the app for another module's if both have the same name, and
+stops with an error. So with that version, what a signal or a list holds cannot have the
+name of a type of vcsr's. The ones an app is likely to use are `App`, `Attr`, `Binding`,
+`Block`, `Cleanup`, `Component`, `Cond`, `DomEvent`, `Each`, `Effect`, `Instance`,
+`Listener`, `Loop`, `Node`, `Owned`, `Parser`, `Prop`, `Signal`, `Template`, `Tree` and
+`View`. With V's master it can have any of these.
 
 ## What vcsr generates (plain V, no builtins)
 

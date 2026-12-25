@@ -113,6 +113,9 @@ export default async (page, { ok }) => {
   // two-way binding to a signal of the item
   await page.fill('#app .notes input:nth-child(2)', 'hello');
   ok(await text('.notes') === 'n1hello', '@bind writes the signal of its item');
+  const stars = '.posts article:nth-child(2) .stars';
+  await page.fill(`#app ${stars}`, '4');
+  ok(await page.$eval(`#app ${stars}`, (e) => e.nextSibling.data) === '5', 'also a number of an item whose type only V knows');
 
   // nothing is left behind
   const settle = async () => {

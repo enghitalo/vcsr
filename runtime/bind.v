@@ -260,47 +260,98 @@ pub fn bind_attr_ctx(mut ins Instance, i int, name string, ctx voidptr, get fn (
 	ins.own.effects << vcsr.view_effect_ctx(patch_attr, voidptr(b))
 }
 
-// bind_event_ctx runs `handler(ctx)` when the slot's event (its `name`) fires on
-// slot `i`.
+// bind_event_ctx runs `handler(ctx)` when the slot's event (its `name`, with its
+// modifiers) fires on slot `i`. The handler can ask event() about it.
 pub fn bind_event_ctx(mut ins Instance, i int, ctx voidptr, handler fn (ctx voidptr)) {
 	id, gen := new_listener(Listener{
 		run: handler
 		ctx: ctx
 	})
 	ins.own.listeners << id
-	dom_on(ins.own.slots[i], ins.descs[i].name, id, gen)
+	d := ins.descs[i]
+	dom_on(ins.own.slots[i], d.name, d.mods, d.keys, id, gen)
 }
 
 @[heap]
 struct ValueBind {
 	node NodeRef
 	ctx  voidptr
-	get  fn (ctx voidptr) string = unsafe { nil }
+	give fn (ctx voidptr, field voidptr) = unsafe { nil } // calls give_value
+	how  int // how_bound, for a @bind
+mut:
+	last    string
+	written bool
 }
 
-// patch_value always writes: the user changes the node's value too, so what it
-// showed last is not what it shows now.
+// What dom_set_value is told about a value, as bits.
+const how_bound = 1 // it is what a @bind gives, so a checkbox is on for `true`, and a radio button for its own value
+const how_number = 2 // an option says the same with `2` and with `2.0`
+const how_typed = 4 // the user is typing in the field, and what is there gives this value already
+const how_again = 8 // it is the value that the binding gave last
+
 fn patch_value(p voidptr) {
 	b := unsafe { &ValueBind(p) }
-	dom_set_value(b.node, b.get(b.ctx))
+	b.give(b.ctx, p)
 }
 
-// bind_value_ctx is two-way: slot `i`'s value follows `get(ctx)`, and an
-// `input` event on it runs `set(ctx, v)` with the new value.
-pub fn bind_value_ctx(mut ins Instance, i int, ctx voidptr, get fn (ctx voidptr) string, set fn (ctx voidptr, v string)) {
-	node := ins.own.slots[i]
+// give_value makes a form field hold `v`. It is what the `give(ctx, field)` of a binding
+// calls, since only the generated code can name the type. The value is written each time,
+// the same one too: the user changes what the field shows, so what it was given last is not
+// what it shows now. While they are at it, though, what they did stays:
+//   • the text they are typing, if it gives this value already: `2.` is 2, and writing 2
+//     there would make 25 of the `2.5` they are at;
+//   • the box they clicked, until the click is over. The browser turns it before the `click`
+//     handlers and says so with `input` after them, so in between the signal still has the
+//     value from before.
+pub fn give_value[T](field voidptr, v T) {
+	mut b := unsafe { &ValueBind(field) }
+	text := in_field(v)
+	mut how := b.how
+	if b.written && text == b.last {
+		how |= how_again
+	}
+	b.last = text
+	b.written = true
+	$if T is $int || T is $float {
+		how |= how_number
+	}
+	if now := dom_typed(b.node) {
+		if already(now, v) {
+			how |= how_typed
+		}
+	}
+	dom_set_value(b.node, text, name_of(v), how)
+}
+
+// bind_shown_ctx makes what form field `i` shows follow what `give(ctx, field)` gives it
+// (see give_value): :value="expr".
+pub fn bind_shown_ctx(mut ins Instance, i int, ctx voidptr, give fn (ctx voidptr, field voidptr)) {
+	follow(mut ins, i, ctx, give, 0)
+}
+
+fn follow(mut ins Instance, i int, ctx voidptr, give fn (ctx voidptr, field voidptr), how int) {
 	b := &ValueBind{
-		node: node
+		node: ins.own.slots[i]
 		ctx:  ctx
-		get:  get
+		give: give
+		how:  how
 	}
 	ins.own.effects << vcsr.view_effect_ctx(patch_value, voidptr(b))
+}
+
+// bind_value_ctx is two-way: form field `i` holds what `give(ctx, field)` gives it, and an
+// `input` event on it runs `set(ctx, v)` with what it holds then. A field holds the
+// text in it, the value of the option that is chosen (<select>), whether it is on
+// (`true` or `false`, a checkbox), or, for a radio button, the value of the one of its
+// group that is on.
+pub fn bind_value_ctx(mut ins Instance, i int, ctx voidptr, give fn (ctx voidptr, field voidptr), set fn (ctx voidptr, v string)) {
+	follow(mut ins, i, ctx, give, how_bound)
 	id, gen := new_listener(Listener{
 		set: set
 		ctx: ctx
 	})
 	ins.own.listeners << id
-	dom_on_input(node, id, gen)
+	dom_on_input(ins.own.slots[i], id, gen)
 }
 
 @[heap]
@@ -313,14 +364,41 @@ mut:
 	state int = -1 // 1 on, 0 off, -1 not written yet
 }
 
+// turned reads the condition again, and reports whether it changed.
+fn (mut b ToggleBind) turned() bool {
+	was := b.state
+	b.state = if b.get(b.ctx) { 1 } else { 0 }
+	return b.state != was
+}
+
 fn patch_toggle(p voidptr) {
 	mut b := unsafe { &ToggleBind(p) }
-	state := if b.get(b.ctx) { 1 } else { 0 }
-	if state == b.state {
-		return
+	if b.turned() {
+		dom_toggle_class(b.node, b.name, b.state == 1)
 	}
-	b.state = state
-	dom_toggle_class(b.node, b.name, state == 1)
+}
+
+// user_flags are the boolean attributes the user turns on and off too: they are
+// written each time, as give_value writes.
+const user_flags = ['checked', 'indeterminate', 'selected', 'open']
+
+fn patch_flag(p voidptr) {
+	mut b := unsafe { &ToggleBind(p) }
+	if b.turned() || b.name in user_flags {
+		dom_set_flag(b.node, b.name, b.state == 1)
+	}
+}
+
+// bind_flag_ctx keeps the boolean attribute `name` (the slot's name) on slot `i` while
+// `get(ctx)` is true: :disabled="expr".
+pub fn bind_flag_ctx(mut ins Instance, i int, ctx voidptr, get fn (ctx voidptr) bool) {
+	b := &ToggleBind{
+		node: ins.own.slots[i]
+		name: ins.descs[i].name
+		ctx:  ctx
+		get:  get
+	}
+	ins.own.effects << vcsr.view_effect_ctx(patch_flag, voidptr(b))
 }
 
 // bind_toggle_ctx keeps class `name` (the slot's name) on slot `i` while

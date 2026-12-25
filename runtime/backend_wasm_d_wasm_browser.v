@@ -12,6 +12,8 @@
 // (for vcsr_host.h).
 module runtime
 
+import vcsr
+
 #include "vcsr_host.h"
 
 // --- host DOM ABI (imports; see vcsr_host.h) --------------------------------
@@ -22,11 +24,15 @@ fn C.host_anchor_at(node int, k int) int
 fn C.host_anchor_text(node int, k int) int
 fn C.host_set_text(node int, ptr &u8, len int)
 fn C.host_set_attr(node int, np &u8, nl int, vp &u8, vl int)
-fn C.host_set_value(node int, ptr &u8, len int)
+fn C.host_set_flag(node int, np &u8, nl int, on int)
+fn C.host_set_value(node int, ptr &u8, len int, name &u8, nl int, how int)
+fn C.host_typed(node int) int
 fn C.host_toggle_class(node int, np &u8, nl int, on int)
 fn C.host_add_style(css &u8, len int)
-fn C.host_on(node int, ev &u8, el int, id int, gen int)
+fn C.host_on(node int, ev &u8, el int, mods &u8, ml int, keys &u8, kl int, id int, gen int)
 fn C.host_on_input(node int, id int, gen int)
+fn C.host_event_text(what int) int
+fn C.host_event_flags() int
 fn C.host_insert_before(node int, anchor int)
 fn C.host_remove(node int)
 fn C.host_free(node int)
@@ -127,8 +133,24 @@ fn dom_set_attr(n NodeRef, name string, v string) {
 	C.host_set_attr(n, name.str, name.len, v.str, v.len)
 }
 
-fn dom_set_value(n NodeRef, v string) {
-	C.host_set_value(n, v.str, v.len)
+// dom_set_flag is a boolean attribute: there, or not.
+fn dom_set_flag(n NodeRef, name string, on bool) {
+	C.host_set_flag(n, name.str, name.len, if on { 1 } else { 0 })
+}
+
+// dom_set_value gives a form field what a binding makes it hold: `text`, which `name` says
+// too if it is not ''. `how` is the bits of bind.v.
+fn dom_set_value(n NodeRef, text string, name string, how int) {
+	C.host_set_value(n, text.str, text.len, name.str, name.len, how)
+}
+
+// dom_typed is the text in a field while handlers run for what the user types in it.
+fn dom_typed(n NodeRef) ?string {
+	len := C.host_typed(n)
+	if len < 0 {
+		return none
+	}
+	return sent(len)
 }
 
 fn dom_toggle_class(n NodeRef, name string, on bool) {
@@ -136,13 +158,13 @@ fn dom_toggle_class(n NodeRef, name string, on bool) {
 }
 
 // dom_on is addEventListener: the host calls vcsr_dispatch(id, gen) back when
-// `event` fires on the node.
-fn dom_on(n NodeRef, event string, id int, gen int) {
-	C.host_on(n, event.str, event.len, id, gen)
+// `event` fires on the node, after applying the modifiers.
+fn dom_on(n NodeRef, event string, mods string, keys string, id int, gen int) {
+	C.host_on(n, event.str, event.len, mods.str, mods.len, keys.str, keys.len, id, gen)
 }
 
-// dom_on_input makes the host call vcsr_dispatch_input(id, gen, …) with the
-// node's new value on its `input` event.
+// dom_on_input makes the host call vcsr_dispatch_input(id, gen, …) with what the
+// field holds on its `input` event.
 fn dom_on_input(n NodeRef, id int, gen int) {
 	C.host_on_input(n, id, gen)
 }
@@ -195,7 +217,33 @@ pub fn vcsr_input_ptr(need int) int {
 
 // vcsr_dispatch_input is the host's entry point on a two-way input event: it reads
 // the new value (written at ptr,len) and runs the registered writer. The value is
-// COPIED out of the scratch buffer, which the next input event overwrites.
+// COPIED out of the scratch buffer, which the next text from the host overwrites.
 pub fn vcsr_dispatch_input(id int, gen int, ptr &u8, len int) {
 	run_input_listener(id, gen, unsafe { ptr.vstring_with_len(len) }.clone())
+}
+
+// event is the event whose handler is running: `$event` in a template.
+pub fn event() vcsr.DomEvent {
+	flags := C.host_event_flags()
+	return vcsr.DomEvent{
+		name:    event_text(0)
+		value:   event_text(1)
+		key:     event_text(2)
+		checked: flags & 1 != 0
+		ctrl:    flags & 2 != 0
+		shift:   flags & 4 != 0
+		alt:     flags & 8 != 0
+		meta:    flags & 16 != 0
+	}
+}
+
+// event_text is one of the texts of the event (see host_event_text).
+fn event_text(what int) string {
+	return sent(C.host_event_text(what))
+}
+
+// sent is the text of `n` bytes that the host has just written, copied like the value of an
+// input event.
+fn sent(n int) string {
+	return unsafe { (&u8(vcsr_input_buf.data)).vstring_with_len(n) }.clone()
 }
