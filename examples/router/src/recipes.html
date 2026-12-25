@@ -1,0 +1,9 @@
+<section>
+  <header>
+    <h1>{{ title }}</h1>
+    <input type="search" placeholder="Find a recipe" aria-label="Find a recipe" :value="text"
+      @input="find($event.value)" @keydown.enter="open">
+  </header>
+  <Dishes :dishes="found" />
+  <p @if="found.len == 0">No recipe here has “{{ text }}” in its name.</p>
+</section>

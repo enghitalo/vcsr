@@ -1,0 +1,5 @@
+.dishes { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 0.9rem; }
+a { display: grid; padding: 0.6rem 0.6rem 0.75rem; border-radius: 14px; background: white; box-shadow: 0 1px 4px rgb(70 50 20 / 0.14); text-decoration: none; }
+a:hover { box-shadow: 0 3px 12px rgb(70 50 20 / 0.22); }
+.plate { height: 7rem; margin-bottom: 0.6rem; border-radius: 9px; background: radial-gradient(circle closest-side, var(--food) 0 58%, white 60% 82%, rgb(222, 216, 206) 84% 86%, transparent 88%), color-mix(in srgb, var(--food) 24%, white); }
+small { color: rgb(120, 110, 98); }

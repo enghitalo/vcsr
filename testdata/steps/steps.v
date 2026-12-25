@@ -1,10 +1,11 @@
 // What a user does on the page of a fixture, done on the native mock DOM: each line of
-// its steps.txt is `<action> <selector> [<argument>]`, and line n + 1 of its renders.txt is
-// what the page shows after n of them. tools/browser-smoke/steps.mjs does the same in
-// Chrome, so the two agree.
+// its steps.txt is `<action> <selector> [<argument>]`, or `history back` (or `forward`), and
+// line n + 1 of its renders.txt is what the page shows after n of them.
+// tools/browser-smoke/steps.mjs does the same in Chrome, so the two agree.
 module steps
 
 import os
+import vcsr.router
 import vcsr.runtime
 
 // check does the steps of the fixture in `dir` and compares the page with renders.txt, or
@@ -61,6 +62,13 @@ pub fn do_step(dom runtime.View, step string) {
 			dom.press(sel, 'ctrl+a')
 			for key in arg.runes() {
 				dom.press(sel, key.str().replace(' ', 'Space'))
+			}
+		}
+		'history' {
+			if sel == 'back' {
+				router.back()
+			} else {
+				router.forward()
 			}
 		}
 		else {

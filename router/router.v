@@ -1,186 +1,120 @@
-// Phase 06 — Router + code splitting: route table → chunk plan.
+// The routes of an app: which of its components an address shows.
 //
-// From the route table we derive a chunk plan: what lands in core.wasm (the
-// runtime + shared components + the non-lazy landing route) versus a per-route
-// side chunk (a lazy route's own component + its route-local components).
-// Param routes (`/users/:id`) expose their parameter names; a `/*` route is the
-// fallback. The plan is the input to phase 07's linking.
+//	{"path": "/", "component": "Home"}
+//	{"path": "/recipes/:id", "component": "Recipe"}
+//	{"path": "/*", "component": "NotFound"}
 //
-// Plain V, pure functions over the route table. See ../docs/SCALING.md.
+// app.json has them in order, and the first one that takes an address has it. vcsr makes a
+// component of them, `Routes`, which shows the page of the address (component/routes.v).
+//
+// This file is what the build and the page share; page.v is what the page does with it.
 module router
 
-// Route is one entry of the route table. `params` is derived from the path's
-// `:name` segments by `plan`; callers construct a Route without it.
+// Route is one of the routes in app.json.
 pub struct Route {
 pub:
-	path      string
+	path      string // its parts are texts, parameters (`:id`), and `*` at the end, for all that is left
 	component string
 	lazy      bool
 pub mut:
-	params []string
+	params []string // the names of its parameters (see plan)
 }
 
-// Chunk is a lazily-loaded side bundle: the components that live in it.
-pub struct Chunk {
-pub:
-	components []string
-}
-
-// Plan is the computed chunk layout: the (param-resolved) route table, the
-// core component set, and the per-route side chunks.
-pub struct Plan {
-pub:
-	routes []Route
-mut:
-	core           []string
-	chunks         map[string]Chunk
-	fallback_route Route
-	has_fallback   bool
-}
-
-// PlanInput carries the optional component-usage signal: for each component, the
-// list of route paths that use it. A component used by ≥2 routes is shared and
-// hoisted to core; one used by a single route stays route-local.
-@[params]
-pub struct PlanInput {
-pub:
-	component_usage map[string][]string
-}
-
-// plan builds a chunk plan from the route table alone (no extra usage signal).
-pub fn plan(routes []Route) !Plan {
-	return plan_with_usage(routes, PlanInput{})!
-}
-
-// plan_with_usage builds a chunk plan, folding in per-component route usage so
-// shared components are hoisted to core and route-local ones stay in chunks.
-pub fn plan_with_usage(routes []Route, opt PlanInput) !Plan {
-	mut resolved := []Route{cap: routes.len}
-	mut fallback_route := Route{}
-	mut has_fallback := false
-	for r in routes {
-		mut rr := r
-		rr.params = parse_params(r.path)
-		resolved << rr
-		if r.path == '/*' {
-			fallback_route = rr
-			has_fallback = true
+// check is an error if one of the routes could not work, or would never have its turn.
+pub fn check(routes []Route) ! {
+	for i, r in routes {
+		if !r.path.starts_with('/') {
+			return error('the route "${r.path}" does not start with /')
 		}
-	}
-
-	// shared components: used by ≥2 distinct routes → hoisted to core.
-	mut is_shared := map[string]bool{}
-	for comp, paths in opt.component_usage {
-		mut seen := map[string]bool{}
-		for p in paths {
-			seen[p] = true
+		if r.component == '' {
+			return error('the route ${r.path} has no component')
 		}
-		if seen.len >= 2 {
-			is_shared[comp] = true
+		if r.path.contains_any('?#') {
+			return error('the route ${r.path} is a path: what comes after ? is for router.query()')
 		}
-	}
-
-	// core: the non-lazy landing route's component + every shared component.
-	mut core := []string{}
-	for r in resolved {
-		if r.path == '/' && !r.lazy && r.component != '' {
-			push_unique(mut core, r.component)
-		}
-	}
-	for comp, _ in is_shared {
-		push_unique(mut core, comp)
-	}
-
-	// chunks: each lazy route → a chunk named by its last path segment, carrying
-	// its own component plus its route-local (non-shared) components.
-	mut chunks := map[string]Chunk{}
-	for r in resolved {
-		if !r.lazy {
-			continue
-		}
-		name := chunk_name(r.path)
-		mut comps := []string{}
-		if r.component != '' && r.component !in is_shared {
-			push_unique(mut comps, r.component)
-		}
-		for comp, paths in opt.component_usage {
-			if comp in is_shared {
-				continue
+		all := parts(r.path)
+		for k, part in all {
+			if part == '' {
+				return error('the route ${r.path} has nothing between two /')
 			}
-			if r.path in paths {
-				push_unique(mut comps, comp)
+			if part.contains('*') && (part != '*' || k < all.len - 1) {
+				return error('the route ${r.path}: * stands alone, at the end')
+			}
+			if part == ':' || part in all[..k].filter(is_param(it)) {
+				return error('the route ${r.path}: each parameter has a name of its own')
 			}
 		}
-		chunks[name] = Chunk{
-			components: comps
+		for before in routes[..i] {
+			if covers(parts(before.path), all) {
+				return error('the route ${r.path} never has its turn: ${before.path} is before it, and takes the same addresses')
+			}
 		}
 	}
-
-	return Plan{
-		routes:         resolved
-		core:           core
-		chunks:         chunks
-		fallback_route: fallback_route
-		has_fallback:   has_fallback
-	}
 }
 
-// route returns the route registered at `path`, or a zero Route if none.
-pub fn (p &Plan) route(path string) Route {
-	for r in p.routes {
-		if r.path == path {
-			return r
+// params are the names of the parameters of a route: `id`, in `/recipes/:id`.
+pub fn params(path string) []string {
+	return parts(path).filter(is_param(it)).map(it[1..])
+}
+
+fn is_param(part string) bool {
+	return part.len > 0 && part[0] == `:`
+}
+
+// parts are the pieces of a path between its slashes. One more slash at the end says nothing.
+fn parts(path string) []string {
+	inside := path.trim_string_left('/').trim_string_right('/')
+	return if inside == '' { [] } else { inside.split('/') }
+}
+
+// takes reports whether a route has the address, both by their parts.
+fn takes(route []string, address []string) bool {
+	for i, part in route {
+		if part == '*' {
+			return true
+		}
+		if i >= address.len || !(part == address[i] || (is_param(part) && address[i] != '')) {
+			return false
 		}
 	}
-	return Route{}
+	return route.len == address.len
 }
 
-// core_components returns the components that live in core.wasm: the landing
-// route plus every component shared across ≥2 routes.
-pub fn (p &Plan) core_components() []string {
-	return p.core
+// covers reports whether the route `a` has every address that `b` would have.
+fn covers(a []string, b []string) bool {
+	rest := a.index('*')
+	return takes(a, b) && ('*' !in b || (rest >= 0 && rest <= b.index('*')))
 }
 
-// has_chunk reports whether a side chunk named `name` exists.
-pub fn (p &Plan) has_chunk(name string) bool {
-	return name in p.chunks
-}
-
-// chunk returns the named side chunk, or an empty Chunk if absent.
-pub fn (p &Plan) chunk(name string) Chunk {
-	return p.chunks[name] or { Chunk{} }
-}
-
-// fallback returns the `/*` wildcard route, or a zero Route if none is defined.
-pub fn (p &Plan) fallback() Route {
-	return p.fallback_route
-}
-
-// --- helpers ----------------------------------------------------------------
-
-// parse_params extracts the `:name` parameter segments from a path, in order.
-fn parse_params(path string) []string {
-	mut out := []string{}
-	for seg in path.split('/') {
-		if seg.starts_with(':') && seg.len > 1 {
-			out << seg[1..]
+// encode writes a text as an address can have it, in its path or in its query:
+//
+//	router.visit('?q=${router.encode(text)}')
+pub fn encode(text string) string {
+	mut out := []u8{cap: text.len}
+	for c in text.bytes() {
+		if c.is_alnum() || c in [`-`, `.`, `_`, `~`] {
+			out << c
+		} else {
+			out << '%${c:02X}'.bytes()
 		}
 	}
-	return out
+	return out.bytestr()
 }
 
-// chunk_name derives a chunk's name from its route's last non-empty segment
-// (`/reports` → 'reports').
-fn chunk_name(path string) string {
-	segs := path.split('/').filter(it != '')
-	if segs.len == 0 {
-		return ''
+// decode reads what an address has for a character that it can't have: `%C3%A9` is é.
+fn decode(text string) string {
+	if !text.contains('%') {
+		return text
 	}
-	return segs[segs.len - 1]
-}
-
-fn push_unique(mut list []string, v string) {
-	if v !in list {
-		list << v
+	mut out := []u8{cap: text.len}
+	for i := 0; i < text.len; i++ {
+		if text[i] == `%` && i + 2 < text.len && text[i + 1].is_hex_digit()
+			&& text[i + 2].is_hex_digit() {
+			out << u8(('0x' + text[i + 1..i + 3]).int())
+			i += 2
+		} else {
+			out << text[i]
+		}
 	}
+	return out.bytestr()
 }

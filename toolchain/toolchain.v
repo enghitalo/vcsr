@@ -13,8 +13,7 @@ pub const host_js = $embed_file('../runtime/vcsr_host.js')
 @[params]
 pub struct Options {
 pub:
-	release bool   // for size (-Oz), with no names in it; else in the least time (-O0), with them
-	root    string // the component that the page starts with, if vcsr is not to find it out
+	release bool // for size (-Oz), with no names in it; else in the least time (-O0), with them
 }
 
 // components_in lists the components that are right in the folder `src`, by their path with
@@ -25,8 +24,9 @@ pub fn components_in(src string) []string {
 	return names.filter(it.ends_with('.html')).map(os.join_path(src, it.all_before_last('.'))).filter(os.is_file(it + '.v'))
 }
 
-// generate writes the V of the components in the folder `src`, a `<name>.gen.v` for each. The
-// file of a component that is not there any more goes away, as V would still compile it.
+// generate writes the V of the components in the folder `src`, a `<name>.gen.v` for each, and
+// that of `Routes`, if the app.json beside it has pages for more than one address. The file of
+// a component that is not there any more goes away, as V would still compile it.
 pub fn generate(src string) ![]component.Component {
 	comps := analyze(src, '')!.comps.values()
 	if comps.len == 0 {
@@ -61,9 +61,11 @@ struct Folder {
 	wrong string // what is wrong with those that were not asked for, a line for each
 }
 
-// analyze reads the components of `src`: a template can use every one that is there. If only
-// the one at `asked` is wanted, an error in another one matters only if it needs that one.
+// analyze reads the components of `src`, and adds `Routes` to them if the app needs it: a
+// template can use every one that is there. If only the one at `asked` is wanted, an error in
+// another one matters only if it needs that one.
 fn analyze(src string, asked string) !Folder {
+	routes := app(os.dir(os.abs_path(src)))!.routes
 	bases := components_in(src)
 	mut sources := []string{}
 	mut beside := map[string]component.Logic{}
@@ -77,7 +79,14 @@ fn analyze(src string, asked string) !Folder {
 			wrong += '\n${base}: ${err.msg()}'
 			continue
 		}
+		if routes.len > 0 && logic.name == component.routes_name {
+			return error('${base}.v: vcsr makes a component ${logic.name} of the routes in app.json, so this one needs another name')
+		}
 		beside[logic.name] = logic
+	}
+	pages := beside.clone()
+	if routes.len > 0 {
+		beside[component.routes_name] = component.routes_logic(routes)!
 	}
 	mut comps := map[string]component.Component{}
 	for i, base in bases {
@@ -92,6 +101,18 @@ fn analyze(src string, asked string) !Folder {
 				return error('${base}: ${err.msg()}${wrong}')
 			}
 			continue
+		}
+	}
+	// a page for / alone is the one to start with, unless there is something around it
+	if routes.len > 1 || routes.any(it.path != '/')
+		|| comps.values().any(component.routes_name in it.children) {
+		if made := component.routes(routes, pages) {
+			comps[component.routes_name] = made
+		} else {
+			if asked == '' {
+				return error('${src}: ${err.msg()}')
+			}
+			wrong += '\n${src}: ${err.msg()}'
 		}
 	}
 	component.check_nesting(comps.values())!
@@ -136,7 +157,9 @@ pub:
 // there with them.
 pub fn compile_wasm(src string, opt Options) !Module {
 	comps := generate(src)!
-	root := entry(src, comps, opt.root)!
+	routes := app(os.dir(os.abs_path(src)))!.routes
+	is_one_page := routes.len > 0 && !comps.any(it.name == component.routes_name)
+	root := entry(src, comps, if is_one_page { routes[0].component } else { '' })!
 	work := os.join_path(os.temp_dir(), 'vcsr_${os.getpid()}')
 	os.mkdir_all(work)!
 	// where V finds the module `vcsr`: this one, wherever the app is and whatever the folder

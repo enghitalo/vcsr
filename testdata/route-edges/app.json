@@ -1,0 +1,11 @@
+{
+  "routes": [
+    { "path": "/", "component": "Home" },
+    { "path": "/items/new", "component": "Fresh" },
+    { "path": "/items/:id", "component": "Item" },
+    { "path": "/café/:dish/", "component": "Item2" },
+    { "path": "/:left/and/:right", "component": "Pair" },
+    { "path": "/docs/*", "component": "Docs" },
+    { "path": "/old/*", "component": "Old" }
+  ]
+}

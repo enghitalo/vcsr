@@ -116,6 +116,24 @@ It knows the types that the logic file names, and tells a text, a number and a b
 another, and a signal from a value. The rest is for V to say, of the generated file: a longer
 expression, a struct given for another one, a handler that gives a method the wrong thing.
 
+### What several components share
+
+A signal that belongs to no component in particular is a constant, and each component that
+shows it or writes it has it as a field:
+
+```v
+const cart = signal([]string{})
+
+@[vcsr.Component]
+struct Badge {
+	cart &Signal[[]string] = cart // a template knows only what its own component has
+}
+```
+
+It is the same signal everywhere: what one component writes, the others show, and those
+between them have nothing to pass on. The recipes with a star in
+[examples/router](../examples/router) are kept like this.
+
 ## 4. Composition: each component is a view of its own
 
 A component keeps its own `<template>`, registered once, and its own generated `view()`.

@@ -9,19 +9,29 @@ import vcsr.bind
 pub const entry_file = 'entry.gen_d_wasm_browser.v'
 
 // root is the component that a page starts with: the one called `name`, or with no name, the
-// one that no other uses. When there are several of those, it is the one called App.
+// one that no other uses. When there are several of those, it is the one called App. An app
+// with routes starts with what is around its pages, if there is something.
 pub fn root(comps []Component, name string) !Component {
 	mut used := []string{}
+	mut uses := map[string][]string{}
 	for c in comps {
 		if c.name == name {
 			return c
 		}
 		used << c.children.filter(it != c.name)
+		uses[c.name] = c.children
 	}
 	if name != '' {
 		return error('there is no component ${name}, but ${comps.map(it.name).join(', ')}')
 	}
-	tops := comps.filter(it.name !in used)
+	mut tops := comps.filter(it.name !in used)
+	if comps.any(it.source != '') {
+		around := tops.filter(reaches(uses, it.name, routes_name, []))
+		if around.len > 0 && tops.any(it.name == 'App') && !around.any(it.name == 'App') {
+			return error('App has no place for the pages of app.json: put <${routes_name} /> where they go')
+		}
+		tops = around.clone()
+	}
 	for c in tops {
 		if tops.len == 1 || c.name == 'App' {
 			return c
@@ -33,6 +43,16 @@ pub fn root(comps []Component, name string) !Component {
 		'no other uses ${tops.map(it.name).join(', ')}'
 	}
 	return error('which component does the page start with? Here ${why}. Call it App, or name it in app.json: {"routes": [{"path": "/", "component": "…"}]}')
+}
+
+// reaches reports whether the component `from` is `to`, or has it in it somewhere.
+fn reaches(uses map[string][]string, from string, to string, seen []string) bool {
+	if from == to {
+		return true
+	}
+	mut way := seen.clone()
+	way << from
+	return uses[from].any(it !in way && reaches(uses, it, to, way))
 }
 
 // entry is the file that starts a page with the component. It exports `boot`, which the page

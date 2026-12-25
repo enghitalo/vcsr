@@ -1,0 +1,13 @@
+<div class="book">
+  <header>
+    <a class="name" href="/">Small kitchen</a>
+    <nav>
+      <a href="/" :aria-current="here('/')">All</a>
+      <a href="/for/breakfast" :aria-current="here('/for/breakfast')">Breakfast</a>
+      <a href="/for/lunch" :aria-current="here('/for/lunch')">Lunch</a>
+      <a href="/for/dinner" :aria-current="here('/for/dinner')">Dinner</a>
+      <a class="saved" href="/saved" :aria-current="here('/saved')">Saved <b>{{ kept.len }}</b></a>
+    </nav>
+  </header>
+  <main><Routes /></main>
+</div>

@@ -30,7 +30,8 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 const server = http.createServer((req, res) => {
   const rel = decodeURIComponent(req.url.split('?')[0]).replace(/^\/+/, '') || 'index.html';
   if (rel === 'favicon.ico') { res.writeHead(204); return res.end(); }   // browser auto-request
-  const full = path.join(DIR, rel);
+  // like `vcsr serve`: an address that is no file is one for the app to show
+  const full = path.join(DIR, path.extname(rel) ? rel : 'index.html');
   if (rel.includes('..') || !existsSync(full) || !statSync(full).isFile()) { res.writeHead(404); return res.end(); }
   res.writeHead(200, { 'Content-Type': MIME[path.extname(full)] || 'application/octet-stream' });
   res.end(readFileSync(full));

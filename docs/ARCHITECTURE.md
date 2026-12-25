@@ -75,6 +75,7 @@ declares.
 | List | `@for="item in items"`, or `@for="(i, item) in items"` with the index, + `:key="item.id"` |
 | Dynamic class | `class:done="item.done"` |
 | Component | `<Stars label="Quality" :value="track.stars" @rated="rate(track.id, $event)" />`: the fields of its struct (see [COMPONENTS.md](COMPONENTS.md)) |
+| Page of the address | `<Routes />`, by the routes in `app.json` (see [examples/router](../examples/router)) |
 
 All identifiers resolve against the component struct (the implicit `self`), and a mistake
 is a build error with the line of the template. vcsr says what it can tell from the logic

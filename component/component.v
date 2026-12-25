@@ -38,8 +38,9 @@ pub enum HoistDecision {
 // template and scoped styles, ready for codegen.
 pub struct Component {
 	Logic
-	known map[string]Logic // the components its template can use, by name
-	tree  ast.Tree
+	known  map[string]Logic // the components its template can use, by name
+	tree   ast.Tree
+	source string // its struct, if vcsr writes that too (see routes.v)
 pub:
 	children  []string // PascalCase child-component tags used in the template
 	tmpl      slots.CompiledTemplate
@@ -272,6 +273,9 @@ pub fn (c &Component) codegen() !Generated {
 		b.write_string('import ${line}\n')
 	}
 	b.write_string('\n')
+	if c.source != '' {
+		b.write_string(c.source + '\n')
+	}
 
 	if c.tmpl.is_child() {
 		c.emit_child(mut b, '${lower}_root', c.tmpl.slots[0].child, sc)!

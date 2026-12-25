@@ -1,0 +1,9 @@
+<ul class="dishes">
+  <li @for="dish in dishes" :key="dish.id">
+    <a :href="'/recipes/' + dish.id" :style="'--food: ' + dish.color">
+      <span class="plate"></span>
+      <b>{{ dish.name }}</b>
+      <small>{{ dish.minutes }} minutes</small>
+    </a>
+  </li>
+</ul>

@@ -1,0 +1,10 @@
+{
+  "name": "Small kitchen",
+  "routes": [
+    { "path": "/", "component": "Recipes" },
+    { "path": "/for/:meal", "component": "Recipes" },
+    { "path": "/recipes/:id", "component": "Recipe" },
+    { "path": "/saved", "component": "Saved" },
+    { "path": "/*", "component": "NotFound" }
+  ]
+}

@@ -7,13 +7,13 @@
 //
 // View.dispatch (query_notd_wasm_browser.v) fires one event and nothing else. What the
 // mock does not do: lay the page out (a hidden button can be clicked), check a form
-// beyond `required`, follow a link, or move the text cursor (typing adds to the end). A
-// <details> says that it opened or closed only when the user did it. A key that would
-// change a field in a way the mock does not know, as an arrow does a <select>, ends the
-// test: use input.
+// beyond `required`, or move the text cursor (typing adds to the end). A <details>
+// says that it opened or closed only when the user did it. A key that would change a field
+// in a way the mock does not know, as an arrow does a <select>, ends the test: use input.
 module runtime
 
 import vcsr
+import vcsr.router
 
 __global (
 	vcsr_selected bool // the text of the focused field is selected: typing replaces it
@@ -308,6 +308,20 @@ fn run_click(target &Node, held []string) {
 			focus(of[0])
 			run_click(of[0], [])
 		}
+	} else if n.tag == 'a' && held.len == 0 {
+		follow_link(n)
+	}
+}
+
+// follow_link is what the browser does for a link: it stays on the page if the link opens
+// somewhere else, or gives a file.
+fn follow_link(link &Node) {
+	url := link.attrs['href'] or { return }
+	target := link.attrs['target'] or { '' }
+	if target == '' && 'download' !in link.attrs {
+		router.follow(url)
+	} else if target == '_self' {
+		router.leave(url)
 	}
 }
 

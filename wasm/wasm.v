@@ -223,7 +223,7 @@ pub fn link(plan router.Plan) !LinkPlan {
 
 	// each lazy route → one SIDE chunk, assigned a disjoint relocation window.
 	mut chunks := map[string]Module{}
-	mut names := lazy_chunk_names(plan)
+	names := plan.routes.filter(it.lazy).map(router.chunk_name(it.path))
 	for i, name in names {
 		chunks[name] = side_chunk(i)
 	}
@@ -310,30 +310,6 @@ fn side_chunk(idx int) Module {
 			}
 		}
 	}
-}
-
-// lazy_chunk_names returns the lazy routes' chunk names in route-table order
-// (the last non-empty path segment, matching router.chunk_name), each once.
-fn lazy_chunk_names(plan router.Plan) []string {
-	mut out := []string{}
-	for r in plan.routes {
-		if !r.lazy {
-			continue
-		}
-		name := last_segment(r.path)
-		if name != '' && name !in out {
-			out << name
-		}
-	}
-	return out
-}
-
-fn last_segment(path string) string {
-	segs := path.split('/').filter(it != '')
-	if segs.len == 0 {
-		return ''
-	}
-	return segs[segs.len - 1]
 }
 
 // --- (B) the binary inspector: raw wasm bytes → the same Module --------------

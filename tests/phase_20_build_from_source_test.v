@@ -289,6 +289,16 @@ fn test_an_app_that_comes_with_its_module_can_bring_what_loads_it() {
 	assert b.text(b.find('app.*.js')!.name)! == "load('/${b.find('core.*.wasm')!.name}')"
 }
 
+fn test_an_app_that_comes_with_its_modules_has_one_for_each_lazy_route() {
+	dir := comes_with('own-chunks', {
+		'app.json': '{"routes": [{"path": "/", "component": "Home"}, {"path": "/a/:id/b", "component": "B", "lazy": true}]}'
+	})
+	put(dir, 'build/route-a-id-b.wasm', '\0asm\x01\0\0\0')
+	b := bundle.build(dir)!
+	assert b.has(b.find('route-a-id-b.*.wasm')!.name)
+	assert b.meta.prefetch_routes == ['a-id-b'] && b.meta.warnings.len == 0
+}
+
 fn test_a_build_removes_what_the_one_before_left_and_nothing_else() {
 	dir := comes_with('stale', {
 		'src/styles.css': 'p { color: red }'
@@ -323,7 +333,7 @@ fn test_what_is_not_an_app_says_where_one_is() {
 	assert build_error('${dir}/src') == '${dir}/src is where the components are: build the folder of the app, the one around it'
 	assert build_error(apps) == 'there is nothing to build in ${apps}: components go in ${apps}/src, a name.v and a name.html each'
 	put(dir, 'app.json', '{"routes": [{"path": "/", "component": "Hello"}, {"path": "/about", "component": "About"}]}')
-	assert build_error(dir) == '${dir}/app.json: only the route / is built from src/ so far, and there is /about too'
+	assert build_error(dir) == '${dir}/src: the route /about shows About, and there is no component with that name'
 	put(dir, 'app.json', '{"routes": [{"path": "/", "component": "Other"}]}')
 	assert build_error(dir) == '${dir}/src: there is no component Other, but Hello'
 	put(dir, 'app.json', '{')
@@ -397,7 +407,7 @@ fn test_a_folder_of_components_is_all_it_takes() {
 	os.setenv('VMODULES', modules, true)
 	assert quick.meta.root == 'Hello' && quick.meta.wasm_opt_level == 'O0'
 		&& !quick.meta.names_stripped
-	assert quick.names().len == 4 // core, app.js, the page and the manifest
+	assert quick.names().len == 4 && quick.meta.warnings.len == 0 // core, app.js, the page and the manifest
 	core := quick.find('core.*.wasm')!
 	assert core.imports_module('env') && core.imports_module('wasi_snapshot_preview1')
 	assert os.read_bytes('${dir}/dist/${core.name}')! == quick.bytes(core.name)!
@@ -420,6 +430,21 @@ fn test_a_folder_of_components_is_all_it_takes() {
 	assert holds(small, 'again') && !holds(small, 'nobody asks for this')
 	// nothing is left of the work
 	assert !os.exists(os.join_path(os.temp_dir(), 'vcsr_${os.getpid()}'))
+}
+
+fn test_the_pages_of_an_app_are_all_in_its_one_module() {
+	if !can_compile(@FN) {
+		return
+	}
+	dir := app('pages', hello)
+	put(dir, 'src/bye.v', component_v('Bye', ''))
+	put(dir, 'src/bye.html', '<p>bye</p>')
+	put(dir, 'app.json', '{"routes": [{"path": "/", "component": "Hello"}, {"path": "/bye", "component": "Bye", "lazy": true}]}')
+	b := bundle.build(dir)!
+	assert b.meta.root == 'Routes' && b.names().len == 4
+	assert holds(b, 'Hello__view') && holds(b, 'Bye__view')
+	assert b.meta.prefetch_routes.len == 0
+	assert b.meta.warnings == ['"lazy" in app.json does nothing yet: every page is in the one module']
 }
 
 fn test_what_is_missing_when_there_is_no_wasi_sdk() {

@@ -55,6 +55,15 @@ VCSR_IMPORT(host_remove)        void host_remove(int node);
 VCSR_IMPORT(host_free)     void host_free(int node);
 VCSR_IMPORT(host_free_all) void host_free_all(const int* nodes, int n);
 
+// the address, for an app with routes (see router/page.v): its path and its query, written
+// to `buf` if they fit in `cap` bytes, returning the length; go to another one (in place of
+// the one there is, with `replace`), or back; and from now on ask `has_page(ptr, len)` about
+// the path of each link that is clicked, and tell `moved()` when the address is another
+VCSR_IMPORT(host_address)      int  host_address(unsigned char* buf, int cap);
+VCSR_IMPORT(host_visit)        void host_visit(const unsigned char* url, int len, int replace);
+VCSR_IMPORT(host_back)         void host_back(void);
+VCSR_IMPORT(host_follow_links) void host_follow_links(void* has_page, void* moved);
+
 // mount the cloned root into document.querySelector(sel)
 VCSR_IMPORT(host_mount) void host_mount(int root, const unsigned char* sel, int len);
 // called once, before any other import: the module's callback entry points as

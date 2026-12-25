@@ -1,0 +1,9 @@
+.book { max-width: 44rem; margin: 0 auto; padding: 1.25rem 1.5rem 2rem; }
+header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1.5rem; margin-bottom: 1.25rem; }
+a { text-decoration: none; }
+.name { font-size: 1.15rem; font-weight: 700; }
+nav { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+nav a { padding: 0.3rem 0.7rem; border-radius: 99px; color: rgb(96, 88, 78); }
+nav a:hover { background: rgb(240, 232, 220); }
+nav a[aria-current=true] { background: rgb(60, 52, 44); color: white; }
+.saved b { font-weight: 600; margin-left: 0.15rem; }

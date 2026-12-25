@@ -14,7 +14,8 @@ What a component can reach of the page it runs in, as seen in Chrome with module
 | The console | ✅ | `println`, and `eprintln` for errors |
 | V's library: text, numbers, JSON, hashes… | ✅ | it is compiled with the app ([testdata/library](../testdata/library)) |
 | Functions of the app, for a script of the page | ✅ | `@[export: 'name']`, on the object that `boot()` gives (`vcsr wasm`, with a page of your own) |
-| `localStorage`, `location`, `history`, the clipboard | ❌ | there is no way for a component to call a function of the browser |
+| The address of the page, its history, links | ✅ | routes in `app.json`, and `vcsr.router`: `path()`, `query('q')`, `visit(…)`, `back()` ([router](../examples/router)) |
+| `localStorage`, the clipboard, the title of the page | ❌ | there is no way for a component to call a function of the browser |
 | `fetch`, timers, `requestAnimationFrame`, `WebSocket`, IndexedDB | ❌ | the same, and they answer later: they need a way back in |
 | Threads, waiting, files, sockets | ❌ | a page has none of them to give: V gets an error |
 

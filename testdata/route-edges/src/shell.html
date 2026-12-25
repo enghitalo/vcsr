@@ -1,0 +1,33 @@
+<div class="shell">
+  <p class="at">{{ address }}</p>
+  <nav>
+    <a class="home" href="/" class:on="is('/')">home</a>
+    <a class="i7" href="/items/7" class:on="is('/items/7')">seven</a>
+    <a class="i8" href="/items/8/">eight</a>
+    <a class="new" href="/items/new">new</a>
+    <a class="next" href="9">relative</a>
+    <a class="up" href="../docs/./a/b/..">up</a>
+    <a class="food" href="/caf%C3%A9/p%C3%A3o de%20queijo%2Fleite">food</a>
+    <a class="pair" href="/salt/and/pepper?q=1">pair</a>
+    <a class="none" href="//and/x">none</a>
+    <a class="docs" href="/docs?q=a+b%26c&amp;r"><b class="deep">docs</b></a>
+    <a class="find" href="?q=%C3%A9">find</a>
+    <a class="here" href="#here">here</a>
+    <a class="place" href="/docs/long#place">place</a>
+    <a class="kept" href="/items/1" @click.prevent="keep">kept</a>
+    <span @click="keep"><a class="stop" href="/items/4" @click.stop="keep">stop</a></span>
+    <a class="self" href="/items/5" target="_self">self</a>
+    <a class="blank" href="/items/5" target="_blank">blank</a>
+    <a class="file" href="/items/5" download="five">file</a>
+    <a class="held" href="/items/6" @mousedown.stop="keep">held</a>
+    <span @click.prevent="keep"><a class="kept-above" href="/items/6" @click="keep">kept above</a></span>
+    <a class="old" href="/old/one">old</a>
+  </nav>
+  <button class="b-visit" @click="visit">visit</button>
+  <button class="b-replace" @click="replace">replace</button>
+  <button class="b-back" @click="back">back</button>
+  <button class="b-leave" @click="leave(false)">leave</button>
+  <button class="b-swap" @click="leave(true)">swap</button>
+  <main><Routes /></main>
+  <p class="log">{{ said }}</p>
+</div>

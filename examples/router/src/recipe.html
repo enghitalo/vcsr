@@ -1,0 +1,31 @@
+<div>
+  <article @if="dish.name != ''" :style="'--food: ' + dish.color">
+    <header>
+      <div>
+        <h1>{{ dish.name }}</h1>
+        <a :href="'/for/' + dish.meal">{{ dish.meal }}</a> · {{ dish.minutes }} minutes
+      </div>
+      <button class="keep" aria-label="Save" :aria-pressed="is_kept" @click="keep">★</button>
+    </header>
+    <div class="how">
+      <section>
+        <p class="people">
+          <button class="less" aria-label="One less" :disabled="people == 1" @click="people.set(people - 1)">−</button>
+          <b>for {{ people }}</b>
+          <button class="more" aria-label="One more" @click="people.set(people + 1)">+</button>
+        </p>
+        <ul class="needs">
+          <li @for="need in dish.needs">{{ need.name }} <span>{{ need.amount * people }} {{ need.unit }}</span></li>
+        </ul>
+      </section>
+      <ol>
+        <li @for="step in dish.steps">{{ step }}</li>
+      </ol>
+    </div>
+    <nav>
+      <a class="before" :href="'/recipes/' + before.id">← {{ before.name }}</a>
+      <a class="after" :href="'/recipes/' + after.id">{{ after.name }} →</a>
+    </nav>
+  </article>
+  <NotFound @else />
+</div>

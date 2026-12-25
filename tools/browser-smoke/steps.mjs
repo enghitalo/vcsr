@@ -1,6 +1,7 @@
 // What a user does on the page of a fixture, done in Chrome with mouse and keyboard: each
-// line of its steps.txt is `<action> <selector> [<argument>]`. After each, the page must
-// show what the native mock DOM does (renders.txt, see testdata/steps/steps.v).
+// line of its steps.txt is `<action> <selector> [<argument>]`, or `history back` (or
+// `forward`). After each, the page must show what the native mock DOM does (renders.txt, see
+// testdata/steps/steps.v).
 import { readFileSync } from 'node:fs';
 
 const held = { ctrl: 'Control', shift: 'Shift', alt: 'Alt', meta: 'Meta' };
@@ -24,6 +25,11 @@ const act = {
     await act.press(page, sel, 'ctrl+a');
     for (const key of text) await page.keyboard.press(key);
   },
+  // in the page, whose listener came first: it has followed when this one hears of it
+  history: (page, way) => page.evaluate((to) => new Promise((done) => {
+    addEventListener('popstate', done, { once: true });
+    history[to]();
+  }), way),
 };
 
 export async function doStep(page, step) {
@@ -34,7 +40,7 @@ export async function doStep(page, step) {
 // linesOf is the lines of a file of the fixture whose check.mjs is `check` (its
 // import.meta.url).
 export const linesOf = (check, file) => (
-  readFileSync(new URL(file, check), 'utf8').trimEnd().split('\n'));
+  readFileSync(new URL(file, check), 'utf8').replace(/\n$/, '').split('\n'));
 
 // shown is the markup of the page, then what each form field holds, in one line, once what
 // the last step left for later is done and a frame was drawn.

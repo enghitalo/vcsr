@@ -12,7 +12,6 @@ module bundle
 import os
 import crypto.sha256
 import compress.gzip
-import x.json2
 import vcsr.router { Route }
 import vcsr.css
 import vcsr.toolchain
@@ -102,13 +101,6 @@ pub fn (b &Bundle) find(pattern string) !Asset {
 
 // --- the build ---------------------------------------------------------------
 
-// AppSpec is what app.json says, if there is one.
-struct AppSpec {
-	name   string
-	routes []Route
-	styles map[string]string
-}
-
 // Core is the module of an app.
 struct Core {
 	bytes    []u8
@@ -118,8 +110,7 @@ struct Core {
 
 // build makes the bundle of the app in the folder `dir`: on disk, in <dir>/dist, and in memory.
 pub fn build(dir string, opt BuildOpt) !Bundle {
-	app := load_app(dir)!
-	router.plan(app.routes)! // validate the route table (phase 06)
+	app := toolchain.app(dir)!
 	core := core_of(dir, app, opt.release)!
 	mut files := map[string][]u8{}
 
@@ -129,8 +120,9 @@ pub fn build(dir string, opt BuildOpt) !Bundle {
 	mut tags := [
 		'<link rel="preload" href="/${core_name}" as="fetch" type="application/wasm" crossorigin>',
 	]
+	lazy := if core.compiled { []string{} } else { lazy_names(app.routes) }
 	mut route_names := []string{}
-	for seg in lazy_names(app.routes) {
+	for seg in lazy {
 		data := os.read_bytes(os.join_path(dir, 'build', 'route-${seg}.wasm'))!
 		route_names << hashed('route-${seg}', 'wasm', data)
 		files[route_names.last()] = data
@@ -171,6 +163,9 @@ pub fn build(dir string, opt BuildOpt) !Bundle {
 		write(out, name, data)!
 	}
 	mut warnings := []string{}
+	if core.compiled && app.routes.any(it.lazy) {
+		warnings << '"lazy" in app.json does nothing yet: every page is in the one module'
+	}
 	if opt.release {
 		for name, data in compress(out, files, mut warnings)! {
 			files[name] = data
@@ -191,7 +186,7 @@ pub fn build(dir string, opt BuildOpt) !Bundle {
 				''
 			}
 			names_stripped:  core.compiled && opt.release
-			prefetch_routes: lazy_names(app.routes)
+			prefetch_routes: lazy
 			warnings:        warnings
 		}
 		files:   files
@@ -201,7 +196,7 @@ pub fn build(dir string, opt BuildOpt) !Bundle {
 
 // core_of compiles the components in <dir>/src. An app that has none comes with its module,
 // <dir>/build/core.wasm.
-fn core_of(dir string, app AppSpec, release bool) !Core {
+fn core_of(dir string, app toolchain.App, release bool) !Core {
 	src := os.join_path(dir, 'src')
 	if toolchain.components_in(src).len == 0 {
 		prebuilt := os.join_path(dir, 'build', 'core.wasm')
@@ -215,12 +210,7 @@ fn core_of(dir string, app AppSpec, release bool) !Core {
 		}
 		return error('there is nothing to build in ${dir}: components go in ${src}, a name.v and a name.html each')
 	}
-	more := app.routes.filter(it.path != '/').map(it.path)
-	if more.len > 0 {
-		return error('${dir}/app.json: only the route / is built from src/ so far, and there is ${more.join(', ')} too')
-	}
-	first := if app.routes.len > 0 { app.routes[0].component } else { '' }
-	made := toolchain.compile_wasm(src, release: release, root: first)!
+	made := toolchain.compile_wasm(src, release: release)!
 	return Core{
 		bytes:    made.wasm
 		compiled: true
@@ -230,7 +220,7 @@ fn core_of(dir string, app AppSpec, release bool) !Core {
 
 // page_css is the stylesheet of the page: src/styles.css as it is, or else what app.json gives
 // for each component, scoped to it.
-fn page_css(dir string, app AppSpec) !string {
+fn page_css(dir string, app toolchain.App) !string {
 	own := os.join_path(dir, 'src', 'styles.css')
 	if os.exists(own) {
 		return os.read_file(own)!
@@ -375,41 +365,7 @@ fn is_hashed(name string) bool {
 	return false
 }
 
-// --- app spec loading --------------------------------------------------------
-
-fn load_app(dir string) !AppSpec {
-	folder := os.file_name(os.abs_path(dir))
-	path := os.join_path(dir, 'app.json')
-	if !os.exists(path) {
-		return AppSpec{
-			name: folder
-		}
-	}
-	txt := os.read_file(path)!
-	root := json2.decode[json2.Any](txt) or { return error('${path}: ${err.msg()}') }.as_map()
-	mut routes := []Route{}
-	if rs := root['routes'] {
-		for r in rs.as_array() {
-			m := r.as_map()
-			routes << Route{
-				path:      (m['path'] or { json2.Any('') }).str()
-				component: (m['component'] or { json2.Any('') }).str()
-				lazy:      (m['lazy'] or { json2.Any(false) }).bool()
-			}
-		}
-	}
-	mut styles := map[string]string{}
-	if st := root['styles'] {
-		for k, v in st.as_map() {
-			styles[k] = v.str()
-		}
-	}
-	return AppSpec{
-		name:   (root['name'] or { json2.Any(folder) }).str()
-		routes: routes
-		styles: styles
-	}
-}
+// --- routes ---------------------------------------------------------------
 
 // reachable_components is the set of component symbols that ship: those named by
 // a route. A component named by no route (e.g. UnreachableWidget) is dead and
@@ -428,7 +384,7 @@ fn lazy_names(routes []Route) []string {
 	mut out := []string{}
 	for r in routes {
 		if r.lazy {
-			out << last_seg(r.path)
+			out << router.chunk_name(r.path)
 		}
 	}
 	return out
@@ -546,12 +502,6 @@ fn uleb(b []u8, p0 int) !(u64, int) {
 
 fn short_hash(data []u8) string {
 	return sha256.sum(data).hex()[..6]
-}
-
-fn last_seg(path string) string {
-	trimmed := path.trim_right('/')
-	seg := trimmed.all_after_last('/')
-	return if seg == '' { 'index' } else { seg }
 }
 
 fn all_hex(s string) bool {

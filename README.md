@@ -2,7 +2,7 @@
 
 > **Status:** `vcsr build` compiles a folder of components to a page that runs in the
 > browser. The [examples](examples) are built and checked in Chrome that way, and
-> [docs/ROADMAP.md](docs/ROADMAP.md) says what is next: the router, CI, one set of docs.
+> [docs/ROADMAP.md](docs/ROADMAP.md) says what is next: CI, one set of docs.
 > V's own wasm backend can't compile the runtime, so the way there is V → C → clang
 > ([docs/WASM-PATHS-ANALYSIS.md](docs/WASM-PATHS-ANALYSIS.md)).
 
@@ -76,7 +76,7 @@ filenames, so vanilla never has to render anything per request.
 | **`<template>` registered once + `cloneNode`** | per-instance render is a native clone, not N boundary crossings |
 | **Fine-grained signals, no Virtual DOM** | a write updates only the exact slot nodes that read it — O(dependents), no diff |
 | **`externref` DOM handles** | DOM nodes cross the boundary as host handles, never serialized through linear memory |
-| **Core + per-route chunks over shared memory** | first load = core + landing route only; routes arrive just-in-time |
+| **Core + per-route chunks over shared memory** *(planned: today every page is in the core)* | first load = core + landing route only; routes arrive just-in-time |
 | **Static, hashed, brotli'd output** | vanilla serves immutable bytes with `sendfile`/ETag; nothing is rendered per request |
 
 See [docs/DESIGN.md](docs/DESIGN.md) for the rendering mechanism and the
@@ -95,7 +95,7 @@ shared-memory code-splitting that keeps first load small.
  │ 4 component  pair .v/.html/.css, resolve refs,                 │
  │              EMIT PLAIN V (name.gen.v)             (phase 04)  │
  │ 5 css        parse .css → scope + shake + bundle   (phase 05)  │
- │ 6 router     route table → chunk plan (core/lazy)  (phase 06)  │
+ │ 6 router     routes of app.json → the pages        (phase 21)  │
  │ 7 wasm       v (to C) + clang of a wasi-sdk        (phase 20)  │
  │ 8 bundle     dist/ + hashing + brotli              (phase 08)  │
  │ 9 manifest   build record + dist/ for static_assets (phase 09) │
@@ -150,6 +150,10 @@ called `App`), in an `index.html` that vcsr writes if the app has none. It needs
 `WASI_SDK` says. A quick build takes a second or two and keeps the names of functions;
 `--release` makes the module small (57 KB for the counter, 20 KB with brotli).
 
+An app of several pages has an `app.json` beside `src/` that says which component each
+address shows (`{"path": "/recipes/:id", "component": "Recipe"}`), and `<Routes />` where they
+go. Links are plain `<a href="…">`: [examples/router](examples/router) has it all.
+
 `vcsr gen` only writes the V of the components, and `vcsr wasm` compiles them for a page of
 your own. See [cmd/vcsr/README.md](cmd/vcsr/README.md).
 
@@ -177,12 +181,13 @@ What a page does not give a program:
 Each of the [examples](examples) is an app to build and open, with its screenshot:
 [counter](examples/counter), the smallest; [template-basics](examples/template-basics),
 [styling](examples/styling), [conditional](examples/conditional), [todo](examples/todo),
-[forms](examples/forms) and [components](examples/components) show a part of vcsr each.
+[forms](examples/forms), [components](examples/components) and [router](examples/router) show
+a part of vcsr each.
 
 - [examples/serve-with-vanilla](examples/serve-with-vanilla) — a server of your own for a
   `dist/`, with vanilla.
 - [examples/spa](examples/spa) — how a larger app is to look when the roadmap is done: a
-  router, a lazy route, `fetch`. It does not run yet.
+  store, a lazy route, `fetch`. It does not run yet.
 
 [testdata/dashboard-app](testdata/dashboard-app) is an app that comes with its module,
 written in C: `vcsr build` makes the page around that one too.
@@ -260,6 +265,7 @@ ABI-conformance spec (phase 11); each has a spec file under `tests/`. A phase is
 | 11 ✅ | [phase_11_abi_conformance_test.v](tests/phase_11_abi_conformance_test.v) | the WASM ABI is **language-neutral**: a non-V module (Rust/Zig/C/WAT) honoring the contract conforms — **implemented** ([wasm/](wasm)), [docs/WASM-ABI.md](docs/WASM-ABI.md), fixtures in [tests/fixtures/abi/](tests/fixtures/abi) |
 | 12 ✅ | [12](tests/phase_12_runtime_signals_test.v) · [13](tests/phase_13_runtime_ffi_test.v) · [14](tests/phase_14_runtime_engine_test.v) · [15](tests/phase_15_runtime_app_test.v) · [counter](examples/counter/src/counter_test.v) | the **runtime library** the generated code imports. Slice 1 (reactive core `Signal`/`effect` with dynamic dependency tracking + disposal, [signal.v](signal.v)) ✅, slice 2 (`js` FFI substrate `JsValue` get/set/call/new + mock host, [js_ffi.v](js_ffi.v)) ✅, slice 3 (Template/bind engine: `instance()` clone → `bind_*` reactive slots → `View`, [runtime/runtime.v](runtime/runtime.v)) ✅, slice 4 (app runtime: `Component`/`new_app`/`render`/`mount`/`unmount`/`document`, cross-component state via shared signals, [runtime/app.v](runtime/app.v)) ✅, slice 5 (the generated `counter` triplet **compiles and reacts** end-to-end against the runtime — `v -enable-globals test examples/counter/src/`) ✅. |
 | 20 ✅ | [phase_20_build_from_source_test.v](tests/phase_20_build_from_source_test.v) | `vcsr build` from the components of a folder: the entry, V → C → wasm, the page and the server around it — **implemented** ([toolchain/](toolchain), [bundle/](bundle), [serve/](serve)); needs a wasi-sdk, and says so without one |
+| 21 ✅ | [phase_21_routes_test.v](tests/phase_21_routes_test.v) | the routes of `app.json`: which one takes an address, the ones that can't work, the component `Routes` that vcsr makes of them — **implemented** ([router/](router), [component/routes.v](component/routes.v)) |
 
 ### Building & testing
 

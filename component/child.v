@@ -25,7 +25,8 @@ import vcsr.slots
 // handler it runs.
 fn (c &Component) emit_child(mut b strings.Builder, slot string, node ast.Node, sc Scope) ! {
 	child := c.known[node.tag] or {
-		return c.wrong(node.pos, 'there is no component ${node.tag} beside ${c.name}')
+		why := if node.tag == routes_name { ': it comes from the routes in app.json' } else { '' }
+		return c.wrong(node.pos, 'there is no component ${node.tag} beside ${c.name}${why}')
 	}
 	tag := '<${node.tag}>'
 	if node.binding != none || node.class_bindings.len > 0 {
@@ -274,6 +275,9 @@ fn (c &Component) imports() []string {
 	mut mods := []string{}
 	c.modules_of(c.tmpl, mut mods)
 	mut out := ['vcsr.runtime']
+	if c.source != '' {
+		out << 'vcsr.router'
+	}
 	for mod in mods {
 		line := if mod == 'vcsr' { mod } else { '${mod} as ${alias_of(mod)}' }
 		if line !in out {
@@ -305,7 +309,8 @@ fn (c &Component) modules_of(ct slots.CompiledTemplate, mut out []string) {
 }
 
 // check_nesting refuses components that always hold themselves, by whatever way: such a
-// view would never be done. Under an @if or a @for a component may (a tree does).
+// view would never be done. Under an @if or a @for a component may (a tree does), but not as
+// a page of the `Routes` in it, which would show the same page again.
 pub fn check_nesting(comps []Component) ! {
 	mut done := []string{}
 	for c in comps {
@@ -317,11 +322,21 @@ fn (c &Component) follow_nesting(comps []Component, way []string, mut done []str
 	if c.name in done {
 		return
 	}
-	for s in c.tmpl.slots.filter(it.kind == .child) {
-		tag := s.child.tag
+	is_routes := c.name == routes_name && c.source != ''
+	held := if is_routes {
+		c.children.map(ast.Node{ tag: it })
+	} else {
+		c.tmpl.slots.filter(it.kind == .child).map(it.child)
+	}
+	for node in held {
+		tag := node.tag
 		if tag in way {
-			circle := way[way.index(tag)..].map('<${it}>').join(' holds ')
-			return c.wrong(s.child.pos, '${circle} holds <${tag}>, and so on without end: put one of them under an @if or a @for')
+			circle := way[way.index(tag)..].map('<${it}>')
+			what := '${circle.join(' holds ')} holds <${tag}>, and so on without end'
+			if '<${routes_name}>' in circle {
+				return error('${what}: a page of the routes cannot have <${routes_name} /> in it')
+			}
+			return c.wrong(node.pos, '${what}: put one of them under an @if or a @for')
 		}
 		for next in comps.filter(it.name == tag) {
 			mut on := way.clone()

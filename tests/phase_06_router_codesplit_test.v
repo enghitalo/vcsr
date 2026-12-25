@@ -33,6 +33,19 @@ fn test_landing_route_goes_in_core() {
 	assert 'Home' in plan.core_components()
 }
 
+fn test_every_route_that_is_not_lazy_goes_in_core() {
+	plan := router.plan_with_usage([
+		Route{ path: '/reports', component: 'Reports', lazy: true },
+		Route{ path: '/about', component: 'About' },
+		Route{ path: '/*', component: 'NotFound' },
+	],
+		component_usage: {
+			'Sign': ['/*'] // on a page in core, so it is there too
+		}
+	)!
+	assert plan.core_components() == ['About', 'NotFound', 'Sign']
+}
+
 fn test_lazy_route_becomes_its_own_chunk() {
 	plan := router.plan([
 		Route{ path: '/', component: 'Home' },
@@ -81,6 +94,42 @@ fn test_chunk_carries_only_its_own_templates() {
 	)!
 	c := plan.chunk('reports')
 	assert c.components == ['Reports', 'ReportRow'] // Button is shared → core
+}
+
+fn test_a_chunk_has_the_name_of_the_whole_path() {
+	plan := router.plan([
+		Route{ path: '/', component: 'Home', lazy: true },
+		Route{ path: '/a/list', component: 'A', lazy: true },
+		Route{ path: '/b/list', component: 'B', lazy: true },
+		Route{ path: '/a/:id', component: 'One', lazy: true },
+		Route{ path: '/*', component: 'Rest', lazy: true },
+	])!
+	for name, component in {
+		'index':  'Home'
+		'a-list': 'A'
+		'b-list': 'B'
+		'a-id':   'One'
+		'rest':   'Rest'
+	} {
+		assert plan.chunk(name).components == [component], name
+	}
+}
+
+fn test_a_table_that_can_not_work_has_no_plan() {
+	router.plan([
+		Route{ path: '/a/:id', component: 'A', lazy: true },
+		Route{ path: '/a/id/', component: 'B', lazy: true },
+	]) or {
+		assert err.msg().starts_with('the route /a/id/ never has its turn') // see phase 21
+		router.plan([
+			Route{ path: '/a/id', component: 'B', lazy: true },
+			Route{ path: '/a/:id', component: 'A', lazy: true },
+		]) or {
+			assert err.msg() == 'two lazy routes would both be the chunk a-id: /a/:id is the second one'
+			return
+		}
+	}
+	assert false
 }
 
 fn test_wildcard_fallback_route() {

@@ -34,6 +34,22 @@ function lines(say) {
   };
 }
 
+// A browser leads to the place that the address names (`#there`), and back to where the user was
+// on a page that is loaded again. It can't when that is in the app, which comes later. Asked
+// before the app is on the page, this gives what is left to do once it is.
+function placeToFind() {
+  const key = 'vcsr-scroll';
+  const kept = (use) => { try { return use(sessionStorage); } catch { return null; } };   // a page may have none
+  const [x, y, url] = kept((s) => s.getItem(key))?.split(' ') ?? [];
+  addEventListener('pagehide', () => kept((s) => s.setItem(key, `${scrollX} ${scrollY} ${location.href}`)));
+  if (url === location.href && performance.getEntriesByType('navigation')[0]?.type !== 'navigate') {
+    const isShort = document.documentElement.scrollHeight - innerHeight < y;
+    return () => { if (isShort) scrollTo({ left: x, top: y, behavior: 'instant' }); };
+  }
+  const isThere = !location.hash || document.querySelector(':target');
+  return () => { if (!isThere) location.replace(location.href); };
+}
+
 // The boolean attributes that only say how an element starts: what it is now is a
 // property.
 const LIVE_FLAGS = new Set(['checked', 'selected', 'muted', 'indeterminate']);
@@ -171,6 +187,29 @@ export async function boot(wasmUrl = './core.wasm') {
     return true;
   };
 
+  // The pages of an app with routes (router/page.v): `hasPage(path)` says if it has one for
+  // a path of this site, `moved()` tells it that the address is another.
+  let hasPage = () => 0, moved;
+  const isOurs = (to) => to.origin === location.origin && hasPage(...send(to.pathname));
+  const go = (to, replace) => {
+    const isNew = !replace && to.href !== location.href;
+    history[isNew ? 'pushState' : 'replaceState'](null, '', to);
+    moved();
+    // a page starts at its top, or at the place that the address names, once it is there
+    if (to.hash) queueMicrotask(() => location.replace(to));
+    else if (!replace) scrollTo({ top: 0, behavior: 'instant' });
+  };
+  // a click on a link to one of the pages shows it, unless the link asks for something else
+  const follow = (e) => {
+    const link = e.target.closest?.('a[href]');
+    if (!link || link.target || link.hasAttribute('download') || !isOurs(link) || e.defaultPrevented
+      || e.button || e.ctrlKey || e.shiftKey || e.altKey || e.metaKey) return;
+    // the browser goes to a place in the same page by itself
+    if (link.hash && link.pathname + link.search === location.pathname + location.search) return;
+    e.preventDefault();
+    go(new URL(link.href), false);
+  };
+
   const env = {
     // the module's callback entry points arrive as function-table indices
     host_init(d, ip, di) {
@@ -260,6 +299,8 @@ export async function boot(wasmUrl = './core.wasm') {
         if (mods.includes('prevent')) e.preventDefault();
         if (mods.includes('stop')) e.stopPropagation();
         during(e, () => dispatch(id, gen));
+        // it will not get to where the links are followed
+        if (mods.includes('stop') && name === 'click') follow(e);
       };
       n.addEventListener(name, listener);
     },
@@ -303,6 +344,24 @@ export async function boot(wasmUrl = './core.wasm') {
       const host = document.querySelector(sel);
       if (!host) throw new Error(`vcsr: mount target ${sel} not found`);
       host.appendChild(H[root]);
+    },
+    // the address (router/)
+    host_address(p, cap) {
+      const b = te.encode(location.pathname + location.search);
+      if (b.length <= cap) new Uint8Array(mem().buffer).set(b, p);
+      return b.length;
+    },
+    host_visit(p, l, replace) {
+      const to = new URL(rd(p, l), document.baseURI);
+      if (isOurs(to)) go(to, replace !== 0);
+      else location[replace ? 'replace' : 'assign'](to);
+    },
+    host_back() { history.back(); },
+    host_follow_links(has, mv) {
+      const t = exp.__indirect_function_table;
+      hasPage = t.get(has); moved = t.get(mv);
+      document.addEventListener('click', follow);
+      addEventListener('popstate', () => moved());
     },
   };
 
@@ -357,7 +416,9 @@ export async function boot(wasmUrl = './core.wasm') {
     exp = instance.exports;
     exp._initialize();   // reactor: run libc constructors
     exp._vinit(0, 0);    // V: initialize globals (a reactor never runs main)
+    const findPlace = placeToFind();
     exp.boot();          // the module's entry: build + mount the root view
+    findPlace();
     root.setAttribute('data-vcsr', 'mounted');
     return exp;
   } catch (e) {

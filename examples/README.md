@@ -17,8 +17,9 @@ make examples                   # build all of them and check each in Chrome
 | [todo](todo) | `@for` with `:key`: rows that come, go and move with their elements, a list inside a row | ✅ in Chrome ([screenshot](todo/screenshot.png)) |
 | [forms](forms) | `@bind` on every kind of field, in the signal's type; `$event`, `.prevent` and keys; `:disabled` | ✅ in Chrome ([screenshot](forms/screenshot.png)) |
 | [components](components) | a page made of components: props that follow it, events that reach it, a signal both write, state of their own, `on_mount()` | ✅ in Chrome ([screenshot](components/screenshot.png)) |
+| [router](router) | several pages: routes in `app.json`, parameters as props, plain links, the query as state, what the pages share | ✅ in Chrome ([screenshot](router/screenshot.png)) |
 | [serve-with-vanilla](serve-with-vanilla) | serving a built `dist/` with the [vanilla](https://github.com/enghitalo/vanilla) HTTP server via its `static_assets` module | ✅ (serves `testdata/fixture-app`) |
-| [spa](spa) | the *target* authoring experience: router + code splitting, a shared component, a store, lists, async fetch | ❌ illustrative — uses features still on the [roadmap](../docs/ROADMAP.md) |
+| [spa](spa) | the *target* authoring experience: code splitting, a store, async fetch | ❌ illustrative — uses features still on the [roadmap](../docs/ROADMAP.md) |
 
 Edge cases that aren't worth an example live in `testdata`, and `make test` and
 `make examples` check them too, natively and in Chrome:
@@ -28,8 +29,9 @@ then four pages for events and fields: what vcsr adds
 ([`typing-edges`](../testdata/typing-edges)), and what the browser does by itself, with
 fields ([`user-edges`](../testdata/user-edges)) and with buttons, labels and the Tab key
 ([`control-edges`](../testdata/control-edges)); and, for components inside components,
-[`component-edges`](../testdata/component-edges); and an app that uses the standard library of
-V, [`library`](../testdata/library).
+[`component-edges`](../testdata/component-edges); for the pages of an app,
+[`route-edges`](../testdata/route-edges); and an app that uses the standard library of V,
+[`library`](../testdata/library).
 
 New examples land with the roadmap features they demonstrate, each with a
 screenshot in its README taken by

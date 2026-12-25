@@ -53,6 +53,7 @@ An app is no more than its components. What vcsr finds out by itself can be said
 | | by itself | to say it |
 |---|---|---|
 | what the page starts with | the component that no other uses, or the one called `App` | `app.json`: `{"routes": [{"path": "/", "component": "Home"}]}`, or export a `boot` of your own (as [styling](../../examples/styling) does) |
+| pages for more addresses | none: `/` is all there is | `app.json`: a route for each, and `<Routes />` in the component around them (see [router](../../examples/router)) |
 | the page | one with a `<div id="app">` | `<app>/index.html`: vcsr adds the tags that load the app at the end of its `<head>` |
 | its title | the name of the folder | `app.json`: `{"name": "My app"}`, for the default page |
 | styles for the whole page | those in `src/styles.css`, if it is there | `app.json`: `"styles"` |

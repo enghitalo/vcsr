@@ -48,9 +48,10 @@ ships an example under `examples/` whose README shows a screenshot taken by
   An app is a folder of components: `vcsr build` finds the one that the page starts with,
   writes the entry, compiles it all (`--release` for size), and makes the page around it,
   with the one loader. V's library works there too (`testdata/library`).
-- [ ] **9. Client-side router** ★ `examples/router`
-  Routes from `app.json` in one `core.wasm`; History API navigation, links,
-  deep links.
+- [x] **9. Client-side router** ★ `examples/router`
+  Routes from `app.json`, all in one `core.wasm`: vcsr makes a component of them, `Routes`.
+  Parameters are props of a page; links, the history and an address that is opened work
+  as on any site, and `vcsr.router` is for the V of a component.
 - [ ] **10. Honest manifest and tests**
   Drop or relabel the modelled link plan / ABI checks; encode the manifest from
   a struct shared with the reader; tests look assets up instead of relying on
