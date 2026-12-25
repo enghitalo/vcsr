@@ -21,16 +21,14 @@ pub struct Prop[T] {
 	ctx  voidptr
 	read fn (ctx voidptr) T = unsafe { nil }
 mut:
-	last voidptr // the &PropLast[T] of one that remembers: see remember
+	life &Life = unsafe { nil }
 }
 
-// PropLast is the value that a Prop had when it was last read.
+// Life is that of a component: its props, and the view that says when it leaves, share it.
 @[heap]
-struct PropLast[T] {
-mut:
-	val   T
-	known bool // it was read
-	stays bool // its component leaves
+pub struct Life {
+pub mut:
+	leaves bool
 }
 
 // prop is a Prop that stays `v`: the default of a field.
@@ -49,36 +47,26 @@ pub fn prop_ctx[T](ctx voidptr, read fn (ctx voidptr) T) Prop[T] {
 }
 
 // get is the value now; the running effect runs again when it changes.
+//
+// While its component leaves the page it is the value from before the change that takes it
+// away: what the expression is about may be gone (`:name="items[0]"`, now that the list is
+// empty), and an on_destroy(), its own or that of a component in it, still asks for it.
 pub fn (p Prop[T]) get() T {
 	if p.read == unsafe { nil } {
 		return p.val
 	}
-	if p.last == unsafe { nil } {
+	if p.life == unsafe { nil } || !p.life.leaves || !changing() {
 		return p.read(p.ctx)
 	}
-	mut last := unsafe { &PropLast[T](p.last) }
-	if !last.stays || !last.known {
-		last.val = p.read(p.ctx)
-		last.known = true
-	}
-	return last.val
+	vcsr_before++
+	v := p.read(p.ctx)
+	vcsr_before--
+	return v
 }
 
-// remember makes a Prop note what is read. By the time its component leaves, what the
-// expression is about may be gone (`:name="items[0]"`, once the list is empty), and an
-// on_destroy(), its own or that of a component in it, still asks for the value: see stay.
-pub fn (mut p Prop[T]) remember() {
-	if p.read != unsafe { nil } {
-		p.last = voidptr(&PropLast[T]{})
-	}
-}
-
-// stay makes a Prop that remembers keep the value it had last: its component is leaving.
-pub fn (p Prop[T]) stay() {
-	if p.last != unsafe { nil } {
-		mut last := unsafe { &PropLast[T](p.last) }
-		last.stays = true
-	}
+// lives says whose prop it is.
+pub fn (mut p Prop[T]) lives(life &Life) {
+	p.life = unsafe { life }
 }
 
 // peek is the value now, without making the running effect depend on it.

@@ -81,6 +81,9 @@ __global (
 	vcsr_after_runs   bool
 	vcsr_collected    &[]&Effect = unsafe { nil } // while effects_into() runs, and no effect inside it
 	vcsr_untracked    int // >0 inside untrack_begin()/untrack_end(): reads do not subscribe
+	vcsr_changes      int // >0 inside change_begin()/change_end()
+	vcsr_change       u32 // counts the changes: a write, and all that comes of it
+	vcsr_before       int // >0 while reads give what was there before the change (see Prop.get)
 )
 
 // AfterFlush is an action that waits for the effects to settle.
@@ -126,6 +129,32 @@ pub fn untrack_end() {
 	vcsr_untracked--
 }
 
+// changing reports whether a change is going on: a write whose effects have not all run yet,
+// or something that is taken off the page.
+fn changing() bool {
+	return vcsr_flushing || vcsr_changes > 0
+}
+
+// new_change says that what is written from here on is another change, unless it is a part of
+// one that is going on.
+fn new_change() {
+	if !changing() {
+		vcsr_change++
+	}
+}
+
+// change_begin opens a region that is one change: what a view does as it leaves the page.
+// Regions nest.
+pub fn change_begin() {
+	new_change()
+	vcsr_changes++
+}
+
+// change_end closes the region opened by the matching change_begin.
+pub fn change_end() {
+	vcsr_changes--
+}
+
 // Signal[T] is a reactive cell: a value plus its subscriber effects.
 //
 // It is there to be shared, so whoever has a reference to it may write it, `mut` or not: a
@@ -134,8 +163,10 @@ pub fn untrack_end() {
 // receiver in `saved().get()`, if the signal holds a list, a map or a reference.
 pub struct Signal[T] {
 mut:
-	val  T
-	subs []&Effect // oldest first (by Effect.order)
+	val    T
+	before T         // the value before the change that wrote it last…
+	change u32       // …which is this one (see vcsr_change)
+	subs   []&Effect // oldest first (by Effect.order)
 }
 
 // signal creates a reactive cell holding `v`. It returns a HEAP reference so the
@@ -144,7 +175,8 @@ mut:
 // what makes reactivity survive being wired into slot bindings.
 pub fn signal[T](v T) &Signal[T] {
 	return &Signal[T]{
-		val: v
+		val:    v
+		before: v
 	}
 }
 
@@ -169,7 +201,7 @@ pub fn (s &Signal[T]) get() T {
 			}
 		}
 	}
-	return s.val
+	return s.peek()
 }
 
 // position is where effect `e` is, or belongs, among the subscribers: the index
@@ -190,7 +222,7 @@ fn (s &Signal[T]) position(e &Effect) int {
 
 // peek reads the value WITHOUT subscribing — use when you don't want a dependency.
 pub fn (s &Signal[T]) peek() T {
-	return s.val
+	return if vcsr_before > 0 && s.change == vcsr_change { s.before } else { s.val }
 }
 
 // subscriber_count is how many effects are subscribed to this signal right now:
@@ -228,6 +260,11 @@ fn unsubscribe_signal[T](sig voidptr, e &Effect) {
 // `@if="items.len > 0"`, `{{ items[0] }}` never runs on an empty list.
 pub fn (s &Signal[T]) set(v T) {
 	mut cell := unsafe { &Signal[T](voidptr(s)) }
+	new_change()
+	if s.change != vcsr_change {
+		cell.before = s.val
+		cell.change = vcsr_change
+	}
 	cell.val = v
 	for e in s.subs {
 		queue_effect(e)
@@ -282,6 +319,7 @@ pub fn effects_into(mut effects []&Effect, run fn (ctx voidptr), ctx voidptr) {
 // queued like any write made while effects run.
 fn start(mut e Effect) {
 	outermost := !vcsr_flushing
+	new_change()
 	vcsr_flushing = true
 	run_tracked(mut e)
 	if outermost {
@@ -393,14 +431,15 @@ fn run_tracked(mut e Effect) {
 	e.cleanups.clear()
 	// An effect always tracks its own reads, even when it is created or
 	// re-run from inside another effect's untracked region.
-	saved_untracked, saved_collected := vcsr_untracked, vcsr_collected
-	vcsr_untracked = 0
+	saved_untracked, saved_collected, saved_before := vcsr_untracked, vcsr_collected, vcsr_before
+	vcsr_untracked, vcsr_before = 0, 0
 	vcsr_collected = unsafe { nil }
 	push_effect(e)
 	e.action(e.ctx)
 	vcsr_effect_stack.pop()
 	vcsr_untracked = saved_untracked
 	vcsr_collected = saved_collected
+	vcsr_before = saved_before
 }
 
 // push_effect makes `e` the running effect. It takes `&Effect` rather than
