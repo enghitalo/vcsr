@@ -1086,8 +1086,8 @@ fn test_an_effect_of_a_view_that_leaves_by_what_its_on_mount_writes_does_not_run
 fn log_leaves_at_once(ctx voidptr) {
 	mut l := unsafe { &Log(ctx) }
 	vcsr.effect_ctx(log_hears, ctx)
-	vcsr.effect_ctx(log_second, ctx)
 	l.dom.dispose()
+	vcsr.effect_ctx(log_second, ctx)
 }
 
 fn test_a_view_that_leaves_in_its_on_mount_takes_the_effects_of_that_along() {
@@ -1096,6 +1096,38 @@ fn test_a_view_that_leaves_in_its_on_mount_takes_the_effects_of_that_along() {
 	runtime.mount_view(l.dom, '#app')
 	assert l.take() == 'heard 5 second 1'
 	assert l.other.subscriber_count() == 0 && l.n.subscriber_count() == 0
+}
+
+fn log_nothing(ctx voidptr) {}
+
+fn test_an_effect_that_is_made_later_is_not_of_the_view() {
+	mut l := &Log{}
+	mut dom := log_view(l, on_mount: log_nothing)
+	runtime.mount_view(dom, '#app')
+	vcsr.effect_ctx(log_second, voidptr(l))
+	dom.dispose()
+	l.take()
+	l.n.set(3)
+	assert l.take() == 'second 3'
+}
+
+fn log_empties(ctx voidptr) {
+	mut l := unsafe { &Log(ctx) }
+	l.gone = true
+	l.dom.dispose()
+}
+
+// the inner one of two components with one view is on the page first, and may take both away
+fn test_a_prop_stays_for_a_component_that_was_not_on_the_page_yet() {
+	mut l := &Log{}
+	l.seen = vcsr.prop_ctx[int](voidptr(l), log_while_there)
+	l.seen.remember()
+	assert l.seen.get() == 1
+	mut ins := log_view(l, on_mount: log_empties, on_destroy: log_leaves).instance()
+	runtime.bind_hooks_ctx(mut ins, voidptr(l), stay: log_stays)
+	l.dom = ins.view()
+	runtime.mount_view(l.dom, '#app')
+	assert l.take() == '1'
 }
 
 fn log_makes_one(ctx voidptr) {
