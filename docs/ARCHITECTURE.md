@@ -79,6 +79,11 @@ All identifiers resolve against the component struct (the implicit `self`). vcsr
 type-checks them against the struct's fields/methods at build time; an unknown
 reference or a wrong type is a build error.
 
+V 0.5.3 takes a type of the app for one of the runtime's if both have the same name,
+and stops with an error. So with that version, what a signal or a list holds cannot be
+called `App`, `Block`, `Component`, `Effect`, `Instance`, `Listener`, `Loop`, `Node`,
+`Template` or `View`. With V's master it can.
+
 ## What vcsr generates (plain V, no builtins)
 
 For `counter.v` + `counter.html` + `counter.css`, vcsr emits `counter.gen.v` in

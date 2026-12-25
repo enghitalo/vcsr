@@ -7,20 +7,21 @@
 // elements, and with them what the user typed. A row that moves keeps the focus and
 // where it is scrolled to as well, if the browser has moveBefore.
 //
-// A row's bindings read the item and its index from signals of the row (see Row),
+// A row's bindings read the item and its index from signals of the row (see ForRow),
 // so they are patched like any other binding.
 //
 // The type of the items is known only to the generated code, so the part that
-// depends on it (patch_list, and making or updating a Row) is generic and small;
+// depends on it (patch_list, and making or updating a ForRow) is generic and small;
 // matching and moving rows is not.
 module runtime
 
 import vcsr
 
-// Row is one row of a @for: the context its bindings take. `ctx` is what the list
-// is in: the component, or the row of the @for around it.
+// ForRow is one row of a @for: the context its bindings take. `ctx` is what the list
+// is in: the component, or the row of the @for around it. (It is not called Row: V can
+// take an app's own Row for it.)
 @[heap]
-pub struct Row[T] {
+pub struct ForRow[T] {
 pub:
 	ctx voidptr
 pub mut:
@@ -28,18 +29,18 @@ pub mut:
 	index &vcsr.Signal[int] = unsafe { nil }
 }
 
-// Key is what a :key expression gave for an item: an integer as `num`, anything
+// RowKey is what a :key expression gave for an item: an integer as `num`, anything
 // else as `text`. All the keys of a list have the same type.
-struct Key {
+struct RowKey {
 	num  u64
 	text string
 }
 
-fn (k Key) same(other Key) bool {
+fn (k RowKey) same(other RowKey) bool {
 	return k.num == other.num && k.text == other.text
 }
 
-fn (k Key) hash() u64 {
+fn (k RowKey) hash() u64 {
 	mut h := (k.num ^ (k.num >> 32)) * 0x9E3779B97F4A7C15
 	for c in k.text {
 		h = (h ^ u64(c)) * 0x100000001B3
@@ -49,8 +50,8 @@ fn (k Key) hash() u64 {
 
 // ListRow is a row that is on the page.
 struct ListRow {
-	key Key
-	row voidptr // its &Row[T]
+	key RowKey
+	row voidptr // its &ForRow[T]
 mut:
 	view View
 }
@@ -61,7 +62,7 @@ struct ListBind {
 	ctx    voidptr
 	read   fn (ctx voidptr, list voidptr) = unsafe { nil }
 mut:
-	keys []Key     // the keys of the items being patched in; none without a :key
+	keys []RowKey  // the keys of the items being patched in; none without a :key
 	rows []ListRow // the rows on the page, in order
 	gone bool      // the view that holds this block was disposed
 }
@@ -112,22 +113,22 @@ pub fn range(from int, to int) []int {
 pub fn add_key[K](list voidptr, k K) {
 	mut b := unsafe { &ListBind(list) }
 	$if K is string {
-		b.keys << Key{
+		b.keys << RowKey{
 			text: k
 		}
 	} $else $if K is $int {
-		b.keys << Key{
+		b.keys << RowKey{
 			num: u64(k)
 		}
 	} $else {
-		b.keys << Key{
+		b.keys << RowKey{
 			text: '${k}'
 		}
 	}
 }
 
 // patch_list makes the rows on the page the ones of `items`. `build(row)` makes the
-// view of a new row, given its &Row[T].
+// view of a new row, given its &ForRow[T].
 pub fn patch_list[T](list voidptr, items []T, build fn (row voidptr) View) {
 	mut b := unsafe { &ListBind(list) }
 	from := b.match_rows(items.len)
@@ -144,7 +145,7 @@ pub fn patch_list[T](list voidptr, items []T, build fn (row voidptr) View) {
 	mut rows := []ListRow{cap: items.len}
 	for i, item in items {
 		if from[i] >= 0 {
-			mut row := unsafe { &Row[T](old[from[i]].row) }
+			mut row := unsafe { &ForRow[T](old[from[i]].row) }
 			if !same_item[T](row.item.peek(), item) {
 				row.item.set(item)
 			}
@@ -154,7 +155,7 @@ pub fn patch_list[T](list voidptr, items []T, build fn (row voidptr) View) {
 			rows << old[from[i]]
 			continue
 		}
-		row := &Row[T]{
+		row := &ForRow[T]{
 			ctx:   b.ctx
 			item:  vcsr.signal[T](item)
 			index: vcsr.signal[int](i)
@@ -164,7 +165,7 @@ pub fn patch_list[T](list voidptr, items []T, build fn (row voidptr) View) {
 		view := build(voidptr(row))
 		vcsr.untrack_end()
 		rows << ListRow{
-			key:  if b.keys.len > 0 { b.keys[i] } else { Key{} }
+			key:  if b.keys.len > 0 { b.keys[i] } else { RowKey{} }
 			row:  voidptr(row)
 			view: view
 		}

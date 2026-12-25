@@ -163,6 +163,18 @@ fn test_lexer_is_lossless() {
 	}
 }
 
+fn test_comments_are_space() {
+	for e in ['n /* ( */ + m', "/* it's */ n + m // the end (", 'n // so many :)\n + m',
+		'n /* a /* b */ c */ + m', 'n /* /*/ + m'] {
+		toks := bind.tokens(e)
+		assert toks.map(it.text).join('') == e
+		assert toks.filter(it.kind != .space).map(it.text) == ['n', '+', 'm'], e
+	}
+	assert bind.free_idents("'http://x' + n / m") == ['n', 'm']
+	assert bind.free_idents('n /* m') == ['n', 'm'] // it never ends: V says so
+	assert bind.free_idents('n /') == ['n']
+}
+
 fn test_free_idents_skips_literals_keywords_and_members() {
 	assert bind.free_idents('count < 10') == ['count']
 	assert bind.free_idents('1e5 + 0xff + 1_000 + 3.14 + 2e-3') == []

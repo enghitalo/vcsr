@@ -17,7 +17,7 @@ pub enum TokenKind {
 	str      // literal text of a string (quotes and plain parts)
 	interp   // the `${` or `}` around an interpolation inside a string
 	rune_lit // a `rune` literal
-	space    // whitespace
+	space    // whitespace, or a comment
 	punct    // any other byte: operators, parens, brackets, commas, dots
 }
 
@@ -52,7 +52,8 @@ const soft_keywords = ['type', 'bool', 'string', 'rune', 'byte', 'u8', 'u16', 'u
 // can_be_variable reports whether V takes `name`, an identifier, for a variable.
 pub fn can_be_variable(name string) bool {
 	return name !in keywords && name !in soft_keywords
-		&& name !in ['dump', 'main', 'map', 'nil', 'thread'] && !name.starts_with('_')
+		&& name !in ['char', 'dump', 'main', 'map', 'nil', 'thread', 'uint']
+		&& !name.starts_with('_')
 		&& name == name.to_lower()
 }
 
@@ -153,6 +154,9 @@ fn lex_into(s string, from int, to int, mut out []Token) {
 				i++
 			}
 			out << tok(.space, s[start..i])
+		} else if end := comment_end(s, i, to) {
+			out << tok(.space, s[i..end])
+			i = end
 		} else if c == `'` || c == `"` {
 			i = lex_string(s, i, to, mut out)
 		} else if c == `\`` {
@@ -234,6 +238,40 @@ pub fn string_end(s string, i int) int {
 // `${` is just text: a rune, or a C string.
 pub fn quoted_end(s string, i int) int {
 	return skip_quoted(s, i, s.len)
+}
+
+// comment_end is the index just past the comment that starts at `i`, or none if there is
+// no comment there or it never ends. `/* … */` nest, but a `/*/` inside one closes it, as
+// in V.
+pub fn comment_end(s string, i int, to int) ?int {
+	if i + 1 >= to || s[i] != `/` {
+		return none
+	}
+	if s[i + 1] == `/` {
+		for k in i .. to {
+			if s[k] == `\n` {
+				return k
+			}
+		}
+		return to
+	}
+	if s[i + 1] != `*` {
+		return none
+	}
+	mut depth := 1
+	for k := i + 2; k + 1 < to; k++ {
+		if s[k] == `*` && s[k + 1] == `/` {
+			depth--
+			k++
+			if depth == 0 {
+				return k + 1
+			}
+		} else if s[k] == `/` && s[k + 1] == `*` && k + 2 < to && s[k + 2] != `/` {
+			depth++
+			k++
+		}
+	}
+	return none
 }
 
 // matching_brace finds the `}` closing a `${` whose body starts at `from`,

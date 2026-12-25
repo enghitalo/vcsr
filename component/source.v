@@ -20,9 +20,9 @@ fn code_only(src string) string {
 			blank(mut code, start + 1, i - 1) // the quotes stay: there is a value
 			continue
 		}
-		if src[i] == `/` && next == `*` {
-			i = comment_end(src, i) or { return src }
-		} else if (src[i] == `/` && next == `/`) || (src[i] == `#` && next != `[`) {
+		if src[i] == `/` && next in [`/`, `*`] {
+			i = bind.comment_end(src, i, src.len) or { return src }
+		} else if src[i] == `#` && next != `[` {
 			i = index_of(src, '\n', i)
 			if i < 0 {
 				i = src.len
@@ -62,25 +62,6 @@ fn literal_end(src string, i int) ?int {
 		return none
 	}
 	return end
-}
-
-// comment_end is the index just past the `/* … */` that starts at `i`, or none if it never
-// ends. They nest, but a `/*/` inside one closes it, as in V.
-fn comment_end(src string, i int) ?int {
-	mut depth := 1
-	for k := i + 2; k + 1 < src.len; k++ {
-		if src[k] == `*` && src[k + 1] == `/` {
-			depth--
-			k++
-			if depth == 0 {
-				return k + 1
-			}
-		} else if src[k] == `/` && src[k + 1] == `*` && k + 2 < src.len && src[k + 2] != `/` {
-			depth++
-			k++
-		}
-	}
-	return none
 }
 
 // component_mark is where the attribute that marks the component's struct starts

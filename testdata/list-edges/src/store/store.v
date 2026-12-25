@@ -7,6 +7,7 @@ pub:
 	id       int
 	title    string
 	attrs    map[string]string
+	tags     []string
 	comments []Comment
 }
 
@@ -24,6 +25,7 @@ pub fn posts() []Post {
 			attrs:    {
 				'lang': 'en'
 			}
+			tags:     ['new', 'top']
 			comments: [
 				Comment{
 					by:    'ann'
@@ -40,6 +42,7 @@ pub fn posts() []Post {
 			attrs:    {
 				'lang': 'pt'
 			}
+			tags:     ['old']
 			comments: [
 				Comment{
 					by:    'cid'

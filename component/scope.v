@@ -3,7 +3,7 @@
 // variables it can use.
 //
 // The helpers codegen writes for a template are top-level fns that take one
-// `voidptr`: the component, or, inside a @for, the runtime.Row of the innermost
+// `voidptr`: the component, or, inside a @for, the runtime.ForRow of the innermost
 // one, which leads to the row around it and in the end to the component.
 module component
 
@@ -130,7 +130,7 @@ fn (c &Component) locals(sc Scope, body string, given int) []string {
 	mut out := []string{}
 	mut from := 'ctxp'
 	for k := loops.len - 1; k >= far; k-- {
-		out << 'mut ${loops[k].row} := unsafe { &runtime.Row[${loops[k].typ}](${from}) }'
+		out << 'mut ${loops[k].row} := unsafe { &runtime.ForRow[${loops[k].typ}](${from}) }'
 		from = '${loops[k].row}.ctx'
 	}
 	if sc.recv in names {

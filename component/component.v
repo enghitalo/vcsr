@@ -231,8 +231,12 @@ fn (c &Component) check_node(node ast.Node, locals []string) ! {
 }
 
 fn (c &Component) check_expr(node ast.Node, expr string, scope []string, is_handler bool) ! {
-	if !bind.brackets_match(bind.tokens(expr)) {
+	toks := bind.tokens(expr)
+	if !bind.brackets_match(toks) {
 		return c.wrong(node.pos, '`${expr.trim_space()}` has a bracket without its pair')
+	}
+	if toks.all(it.kind == .space) {
+		return c.wrong(node.pos, '`${expr.trim_space()}` is only a comment')
 	}
 	for id in bind.free_idents(expr) {
 		if id in scope || c.resolves_ref(id) {
@@ -544,11 +548,10 @@ fn (c &Component) emit_list(mut b strings.Builder, id string, i int, s slots.Slo
 		key := c.qualify(s.key_expr, true, inner)
 		names := bind.tokens(key).filter(it.kind == .ident).map(it.text)
 		n := if s.index_name == '' { inner.name('n') } else { s.index_name }
+		// not `for n in 0 .. x`, which V refuses in a module that has a constant `n`
+		body << 'for ${n} := 0; ${n} < ${items}.len; ${n}++ {'
 		if s.item_name in names {
-			body << 'for ${n} in 0 .. ${items}.len {'
 			body << '\tmut ${s.item_name} := ${items}[${n}]'
-		} else {
-			body << 'for ${if s.index_name in names { n } else { '_' }} in 0 .. ${items}.len {'
 		}
 		body << '\t${inner.name('key')} := ${key}'
 		body << '\truntime.add_key(${list}, ${inner.name('key')})'
@@ -557,7 +560,7 @@ fn (c &Component) emit_list(mut b strings.Builder, id string, i int, s slots.Slo
 	body << 'runtime.patch_list[${loop.typ}](${list}, ${items}, ${lower}_${row_id}view${inner.params()})'
 	locals := c.locals(inner, body.join('\n'), 1)
 	ctxp := if locals.len > 0 { 'ctxp' } else { '_' }
-	params := ['${ctxp} voidptr', '${list} voidptr', ...outer.map('_ &runtime.Row[${it.typ}]'),
+	params := ['${ctxp} voidptr', '${list} voidptr', ...outer.map('_ &runtime.ForRow[${it.typ}]'),
 		'${items} []${loop.typ}']
 	b.write_string('fn ${slot}_rows${inner.params()}(${params.join(', ')}) {\n')
 	for l in [...locals, ...body] {
@@ -625,7 +628,8 @@ fn (c &Component) qualify(expr string, value_ctx bool, sc Scope) string {
 			|| (t.kind == .keyword && t.text !in ['true', 'false', 'none'] && c.resolves_ref(t.text)
 				&& !(bind.is_soft_keyword(t.text) && bind.soft_keyword_is_syntax(toks, i)))
 		if !is_ref {
-			out.write_string(t.text)
+			// no comments: a `//` one would hide the code that vcsr writes after it
+			out.write_string(if t.kind == .space && t.text[0] == `/` { ' ' } else { t.text })
 			continue
 		}
 		name := t.text

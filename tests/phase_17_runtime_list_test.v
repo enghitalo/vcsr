@@ -8,7 +8,7 @@
 module main
 
 import vcsr { signal }
-import vcsr.runtime { Row, SlotDesc, Template, View, bind_event_ctx, bind_if_ctx, bind_list_ctx, bind_text_ctx }
+import vcsr.runtime { ForRow, SlotDesc, Template, View, bind_event_ctx, bind_if_ctx, bind_list_ctx, bind_text_ctx }
 
 // Pets is the component of
 //
@@ -65,7 +65,7 @@ fn pets_read(ctx voidptr, list voidptr) {
 }
 
 fn pet_view(ctx voidptr) View {
-	mut row := unsafe { &Row[Pet](ctx) }
+	mut row := unsafe { &ForRow[Pet](ctx) }
 	mut p := unsafe { &Pets(row.ctx) }
 	p.built << row.item.peek().id + p.extra.get()
 	mut ins := pet_tpl.instance()
@@ -75,7 +75,7 @@ fn pet_view(ctx voidptr) View {
 }
 
 fn pet_label(ctx voidptr) string {
-	mut row := unsafe { &Row[Pet](ctx) }
+	mut row := unsafe { &ForRow[Pet](ctx) }
 	mut p := unsafe { &Pets(row.ctx) }
 	pet := row.item.get()
 	p.shown << pet.id
@@ -83,7 +83,7 @@ fn pet_label(ctx voidptr) string {
 }
 
 fn pet_remove(ctx voidptr) {
-	mut row := unsafe { &Row[Pet](ctx) }
+	mut row := unsafe { &ForRow[Pet](ctx) }
 	mut p := unsafe { &Pets(row.ctx) }
 	id := row.item.get().id
 	p.list.set(p.list.get().filter(it.id != id))
@@ -403,7 +403,7 @@ fn keys_read[T](ctx voidptr, list voidptr) {
 }
 
 fn key_view[T](ctx voidptr) View {
-	mut row := unsafe { &Row[T](ctx) }
+	mut row := unsafe { &ForRow[T](ctx) }
 	mut k := unsafe { &Keys[T](row.ctx) }
 	k.built++
 	mut ins := key_tpl.instance()
@@ -511,7 +511,7 @@ fn col_view(ctx voidptr) View {
 }
 
 fn col_has_cards(ctx voidptr) int {
-	mut row := unsafe { &Row[Col](ctx) }
+	mut row := unsafe { &ForRow[Col](ctx) }
 	return if row.item.get().cards.len > 0 { 0 } else { -1 }
 }
 
@@ -522,13 +522,13 @@ fn first_view(ctx voidptr, _ int) View {
 }
 
 fn first_card(ctx voidptr) string {
-	mut row := unsafe { &Row[Col](ctx) }
+	mut row := unsafe { &ForRow[Col](ctx) }
 	mut b := unsafe { &Board(row.ctx) }
 	return b.title.get() + ' ' + row.item.get().cards[0]
 }
 
 fn cards_read(ctx voidptr, list voidptr) {
-	mut row := unsafe { &Row[Col](ctx) }
+	mut row := unsafe { &ForRow[Col](ctx) }
 	items := row.item.get().cards
 	for card in items {
 		runtime.add_key(list, card)
@@ -543,8 +543,8 @@ fn card_view(ctx voidptr) View {
 }
 
 fn card_text(ctx voidptr) string {
-	mut row := unsafe { &Row[string](ctx) }
-	mut outer := unsafe { &Row[Col](row.ctx) }
+	mut row := unsafe { &ForRow[string](ctx) }
+	mut outer := unsafe { &ForRow[Col](row.ctx) }
 	return outer.item.get().name + row.item.get()
 }
 
@@ -613,7 +613,7 @@ fn shows_view[T](ctx voidptr) View {
 }
 
 fn shows_text[T](ctx voidptr) string {
-	mut row := unsafe { &Row[T](ctx) }
+	mut row := unsafe { &ForRow[T](ctx) }
 	mut s := unsafe { &Shows[T](row.ctx) }
 	s.times++
 	return '${row.item.get()}'
@@ -736,7 +736,7 @@ fn crew_read(ctx voidptr, list voidptr) {
 }
 
 fn member_view(ctx voidptr) View {
-	mut row := unsafe { &Row[int](ctx) }
+	mut row := unsafe { &ForRow[int](ctx) }
 	mut c := unsafe { &Crew(row.ctx) }
 	c.built << row.item.peek()
 	mut ins := member_tpl.instance()
@@ -745,7 +745,7 @@ fn member_view(ctx voidptr) View {
 }
 
 fn member_name(ctx voidptr) string {
-	mut row := unsafe { &Row[int](ctx) }
+	mut row := unsafe { &ForRow[int](ctx) }
 	mut c := unsafe { &Crew(row.ctx) }
 	return c.names.get()[row.item.get()]
 }

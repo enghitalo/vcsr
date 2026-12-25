@@ -1,5 +1,5 @@
 // The type of a list's items. The helpers of a @for's rows read the item from a
-// runtime.Row of its type, so the generated code has to name that type. The logic
+// runtime.ForRow of its type, so the generated code has to name that type. The logic
 // file usually says it: the source is a field, a signal, a method, a range, or a
 // member of one of them whose struct the file declares. Where vcsr cannot tell
 // (the struct is in another file, or the expression is a longer one), it leaves the
@@ -182,8 +182,8 @@ fn element(typ string) string {
 fn signal_value(typ string) string {
 	t := typ.trim_left('&')
 	open := t.index_u8(`[`)
-	if open < 0 || t[..open].all_after('.') != 'Signal' {
-		return ''
+	if open < 0 || t[..open].all_after('.') != 'Signal' || t[..open].contains_any('? ') {
+		return '' // also for `?&vcsr.Signal[int]` and `fn () &vcsr.Signal[int]`
 	}
 	return t[open + 1..closing(t, open)].trim_space()
 }
