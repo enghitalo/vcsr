@@ -196,6 +196,12 @@ pub fn string_end(s string, i int) int {
 	return lex_string(s, i, s.len, mut skipped)
 }
 
+// quoted_end is the index just past the literal that starts at `i` (its quote), where a
+// `${` is just text: a rune, or a C string.
+pub fn quoted_end(s string, i int) int {
+	return skip_quoted(s, i, s.len)
+}
+
 // matching_brace finds the `}` closing a `${` whose body starts at `from`,
 // skipping nested braces, quoted strings and runes; `to` if there is none.
 fn matching_brace(s string, from int, to int) int {
