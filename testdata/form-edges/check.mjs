@@ -4,7 +4,7 @@
 // what only a browser has: navigation, the text cursor and input methods.
 import { at, checkSteps } from '../../tools/browser-smoke/steps.mjs';
 
-export default async (page, { ok }) => {
+export default async (page, { ok, stats }) => {
   const log = () => page.textContent(at('.log'));
 
   await page.evaluate(() => { window.sameDocument = true; });
@@ -30,10 +30,10 @@ export default async (page, { ok }) => {
   ok(composing === '' && await log() === 'key', 'a key that picks a word is not a key of the page');
 
   // nothing is left behind, and what was given back is used again
-  const held = () => page.evaluate(async () => {
-    const { handles, table } = (await import('./vcsr_host.js')).stats();
+  const held = async () => {
+    const { handles, table } = await stats();
     return `${handles} node handles, in a table of ${table}`;
-  });
+  };
   const open = async (word) => {
     await page.click(at('.open-brief'));
     await page.fill(at('.word'), word);

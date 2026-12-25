@@ -8,8 +8,8 @@ to rate it, and the page around them hears what the user does in there.
 ## Run it
 
 ```sh
-vcsr wasm examples/components/src
-vcsr serve examples/components/wasm     # open http://localhost:3000
+vcsr build examples/components
+vcsr serve examples/components     # open http://localhost:3000
 ```
 
 Rate a song: the average follows. Type in a title and press **Best first** before you leave
@@ -70,6 +70,6 @@ so do those in it.
 ## Files
 
 - five triplets: `playlist` (the page), `song`, `stars`, `search` and `editable`
-- a browser entry that mounts the view into `#app`, and a native entry
+- [index.html](index.html), the page around them, with the styles of the whole page
 - the native test [src/playlist_test.v](src/playlist_test.v) (`make test`)
 - the browser check [check.mjs](check.mjs) (`make examples`)

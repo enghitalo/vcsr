@@ -79,10 +79,10 @@ step is the reactor-model link from the [concept example](../../concept-examples
 | V feature exercised                                  | result         | size (uncompressed) |
 | ---------------------------------------------------- | -------------- | ------------------- |
 | dynamic arrays + `.sort()` with a closure comparator | ✅ validate=ok | 72 KB               |
-| maps (string keys)                                   | ⚠️ validates but **lookup fails at runtime** — see below | 79 KB |
+| maps (string keys)                                   | ✅ (needs the stack out of the way, see below) | 79 KB |
 | UTF-8 strings + interpolation                        | ✅             | 64 KB               |
 | structs in a dynamic array                           | ✅             | 64 KB               |
-| closures (capturing)                                 | ⚠️ validates but **traps at runtime** — see below | 69 KB |
+| closures (capturing)                                 | ⚠️ with V 0.5.3, validates but **traps at runtime**; a newer V has them — see below | 69 KB |
 | generics                                             | ✅             | 65 KB               |
 | interfaces (dynamic dispatch)                        | ✅             | 64 KB               |
 | sum types + `match`                                  | ✅             | 65 KB               |
@@ -109,20 +109,17 @@ uncompressed — brotli cuts that sharply, and it's a one-time core cost.
 > Generics, interfaces, sum types, integer arithmetic, dynamic arrays, and
 > non-capturing fn values were re-confirmed to **run**, not just validate.
 >
-> **Correction (2026-06-21) — string-keyed maps also validate but don't run.** A
-> second execution-level failure, found while compiling the runtime: a
-> `map[string]V` validates but **its lookups fail** at runtime. Measured (`v -cc
-> clang` → wasm, Node 26, on both wasi-sdk 25/LLVM 19 and wasi-sdk 33/LLVM 22):
-> `m['a'] = 7; m['a']` returns **0**, and `'a' in m` is **false**, while `m.len`
-> correctly reports the inserted count — so inserts happen but key *retrieval*
-> can't find them, and a second string-map op panics `V panic: Probe overflow`.
-> Localized: **int-keyed maps work** (`map[int]int` returns the stored value) and
-> `hash.sum64_string` is deterministic and nonzero — so wyhash is fine; the fault
-> is V's map **string-key clone/equality** path on wasm. Consequence for vcsr: the
-> runtime's `map[string]…` uses (the template parser's attr maps, `Node.attrs`,
-> the event map) cannot run on wasm. The wasm rendering backend must therefore
-> delegate DOM + template parsing to the **host** and keep the V side to arrays /
-> int-keys (the dashboard fixture's architecture) — see docs/WEB-API-SUPPORT.md.
+> **Update (2026-12-25).** V's master (`b990658`) makes closures in another way on wasm32: a
+> pool of 256 functions for each type of closure, written at compile time. They run in
+> Chrome. Nothing gives one back under `-gc none`, so the 257th is a panic that says so.
+> `vcsr build` refuses a program with closures when the V it runs has no such pools.
+>
+> **Correction (2026-12-25) — string-keyed maps do run.** They used to find nothing
+> (`m['a']` was 0 after `m['a'] = 7`), and the fault was not in the map: V's `vmemcpy`,
+> `vmemmove`, `vmemset` and `vmemcmp` take an address up to `0xFFFF` for null and do nothing,
+> and clang puts the stack there. With 1 MiB more of stack, what V uses of it is above that
+> ([runtime/wasi_compat](../runtime/wasi_compat/README.md)), and maps, `json2`, `regex` and
+> the rest work ([testdata/library](../testdata/library)).
 
 ### 2.2 What the browser must provide
 
@@ -343,6 +340,7 @@ printf 'fn main(){ mut a := []int{} a << 1 println(a.len.str()) }' > t.v
 v -b wasm -o t.wasm t.v            # -> get_wasm_type: unreachable type '[]int'
 
 # PATH 2 — via clang (expect full language to pass); WS = unpacked wasi-sdk 25.0
+# (`vcsr build` does it with the flags of toolchain/wasm.v, and the headers of runtime/wasi_compat)
 v -d no_backtrace -d no_getpid -d no_gettid -d no_segfault_handler -cc clang -gc none -o t.c t.v
 "$WS/bin/clang" --sysroot="$WS/share/wasi-sysroot" --target=wasm32-wasip1 \
   -mexec-model=reactor -Wl,--no-entry -Wl,--export-all -O3 \

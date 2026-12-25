@@ -1,12 +1,12 @@
 // Browser check for the components example, run by tools/browser-smoke/example.mjs: props
 // that follow the page, events that reach it, a signal both write, state that stays with
 // its row, and components that give back everything they took when they go.
-export default async (page, { ok }) => {
+export default async (page, { ok, stats }) => {
   const has = (sel) => page.evaluate((s) => document.querySelectorAll(`#app ${s}`).length, sel);
   const titles = () => page.$$eval('#app .editable', (es) => es.map((e) => e.value).join(', '));
   const label = (sel) => page.getAttribute(`#app ${sel}`, 'aria-label');
   const click = (sel) => page.click(`#app ${sel}`);
-  const handles = () => page.evaluate(async () => (await import('./vcsr_host.js')).stats().handles);
+  const handles = async () => (await stats()).handles;
 
   ok(await has('.song') === 4 && await has('.song .star') === 20, 'a Song per track, each with its five Stars');
   ok(await label('header .stars') === 'Average: 4 of 5', 'the same component shows the average, with a label of its own');

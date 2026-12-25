@@ -233,8 +233,8 @@ fn playlist_r3_view(ctxp voidptr) runtime.View {
 
 It is **plain V that imports only the `vcsr` runtime**, and the modules of the types it
 names: no `$`-builtins, no V compiler changes (the cardinal rule,
-[ARCHITECTURE.md](ARCHITECTURE.md)). Functions with a context, not closures, because a
-closure of V does not run on wasm.
+[ARCHITECTURE.md](ARCHITECTURE.md)). Functions with a context, not closures: V 0.5.3 has
+none on wasm, and a newer V has few.
 
 ## 8. Not there yet
 

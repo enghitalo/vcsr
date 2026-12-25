@@ -1,20 +1,10 @@
 # vcsr — a high-performance CSR compiler for V
 
-> **Status: all 11 phases implemented and passing (TDD).** `v test tests/` is
-> green end-to-end: the `.html` parser ([`ast/`](ast), [`parser/`](parser)), slot
-> extraction ([`slots/`](slots)), reactive binding ([`bind/`](bind)), the
-> component model ([`component/`](component)), scoped CSS ([`css/`](css)),
-> the router + code-split plan ([`router/`](router)), the wasm link plan + ABI
-> inspector ([`wasm/`](wasm)), the manifest reader ([`manifest/`](manifest)), and
-> the bundle/e2e build ([`bundle/`](bundle)) serving through vanilla's
-> `static_assets`.
->
-> One honest caveat: V cannot yet compile a browser-ready wasm module (native
-> `-b wasm -os browser` panics; `v -cc clang` emits WASI imports — see
-> [docs/WASM-PATHS-ANALYSIS.md](docs/WASM-PATHS-ANALYSIS.md) and the upstream
-> issues it filed). So the bundle's wasm step consumes **prebuilt browser-ABI
-> wasm** fixtures; everything else (hashing, compression, manifest, linking,
-> dead-route elimination, serving) is real.
+> **Status:** `vcsr build` compiles a folder of components to a page that runs in the
+> browser. The [examples](examples) are built and checked in Chrome that way, and
+> [docs/ROADMAP.md](docs/ROADMAP.md) says what is next: the router, CI, one set of docs.
+> V's own wasm backend can't compile the runtime, so the way there is V → C → clang
+> ([docs/WASM-PATHS-ANALYSIS.md](docs/WASM-PATHS-ANALYSIS.md)).
 
 `vcsr` compiles V UI components into a **fully client-side rendered (CSR)**
 bundle that paints and updates entirely in the browser — no server round-trip to
@@ -106,20 +96,21 @@ shared-memory code-splitting that keeps first load small.
  │              EMIT PLAIN V (name.gen.v)             (phase 04)  │
  │ 5 css        parse .css → scope + shake + bundle   (phase 05)  │
  │ 6 router     route table → chunk plan (core/lazy)  (phase 06)  │
- │ 7 wasm       v -cc clang(wasi): core MAIN + sides  (phase 07)  │
- │ 8 bundle     dist/ + hashing + brotli + sourcemaps (phase 08)  │
+ │ 7 wasm       v (to C) + clang of a wasi-sdk        (phase 20)  │
+ │ 8 bundle     dist/ + hashing + brotli              (phase 08)  │
  │ 9 manifest   build record + dist/ for static_assets (phase 09) │
- │10 optimize   wasm-opt, prefetch hints, e2e         (phase 10)  │
+ │10 e2e        the whole build, served by vanilla    (phase 10)  │
  └──────────────────────────────────────────────────────────────┘
         │
         ▼
   dist/  ──────────────▶  served by vanilla's static_assets
 ```
 
-Steps 1–5 are pure vcsr (parsers + codegen → plain V). Step 7 shells out to an
-**unmodified** `v` — today `v -cc clang` feeding the WASI SDK, because V's native
-`-b wasm` backend can't yet compile the runtime (it still errors on dynamic
-arrays). vcsr never patches the V compiler — see
+Steps 1–5 are pure vcsr (parsers + codegen → plain V). Step 7 runs an
+**unmodified** `v`, which writes C, and the clang of a
+[wasi-sdk](https://github.com/WebAssembly/wasi-sdk), because V's native `-b wasm`
+backend can't yet compile the runtime (it still errors on dynamic arrays). vcsr
+never patches the V compiler — see
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), and
 [docs/WASM-ABI.md](docs/WASM-ABI.md) for the language-neutral module contract
 this step targets. The three V→WASM routes (native `-b wasm`, V→clang, pure
@@ -130,14 +121,12 @@ clang) are measured feature-by-feature against the browser baseline in
 
 ```
 dist/
-├── index.html              empty <body>; loads app.js (the WASM builds the UI)
-├── app.[hash].js           tiny loader: streaming-instantiate + router + dynamic linker
-├── core.[hash].wasm        runtime + reactive + dom + router + shared components + landing route
-├── route-<name>.[hash].wasm one per lazy route; imports core's memory/table
-├── app.[hash].css          scoped, bundled stylesheet
-├── *.br / *.gz             precompressed siblings of each text/wasm asset
-├── *.map                   source maps back to .v
-└── manifest.json           vcsr's build record: { hash, route?, preload } — drives the loader
+├── index.html              the page: yours, or one with a <div id="app">; it loads app.js
+├── app.[hash].js           the browser side of the module (runtime/vcsr_host.js), which starts it
+├── core.[hash].wasm        the app: V's runtime, vcsr's, and the components
+├── app.[hash].css          the global styles of src/ (a component's own are in the module)
+├── *.br / *.gz             precompressed siblings of each text/wasm asset (with --release)
+└── manifest.json           vcsr's build record
 ```
 
 Every asset except `index.html` is content-hashed; `index.html` is tiny and
@@ -148,37 +137,55 @@ does not read `manifest.json`, which is vcsr's own record for the JS loader.
 
 ## CLI
 
-[cmd/vcsr](cmd/vcsr) wires the implemented pipeline into commands:
+An app is a folder whose `src/` has components:
 
 ```sh
-vcsr gen   <triplet>          # analyze a .v/.html/.css triplet → write <name>.gen.v  (runs today)
-vcsr build <app> [--release]  # bundle an app dir (with app.json + prebuilt build/*.wasm) → <app>/dist
-vcsr serve <dist> [--port N]  # serve a built dist/ with the vanilla HTTP server
+vcsr build <app> [--release]      # compile src/ to a page in <app>/dist
+vcsr serve <app> [--port N]       # serve it with the vanilla HTTP server
 ```
 
-`build` requires a prebuilt browser-ABI `core.wasm` (V can't emit browser wasm
-yet), so it targets apps like [testdata/dashboard-app](testdata/dashboard-app);
-the dialect-source [examples](examples) use `vcsr gen` per component. `watch`
-(HMR) and `check` remain on the roadmap. See [cmd/vcsr/README.md](cmd/vcsr/README.md).
+That is all it takes: a page that starts with the component that no other uses (or the one
+called `App`), in an `index.html` that vcsr writes if the app has none. It needs a
+[wasi-sdk](https://github.com/WebAssembly/wasi-sdk/releases) at `/opt/wasi-sdk`, or where
+`WASI_SDK` says. A quick build takes a second or two and keeps the names of functions;
+`--release` makes the module small (57 KB for the counter, 20 KB with brotli).
+
+`vcsr gen` only writes the V of the components, and `vcsr wasm` compiles them for a page of
+your own. See [cmd/vcsr/README.md](cmd/vcsr/README.md).
+
+### What V can do there
+
+The language and most of its library work as they do anywhere: maps, interfaces, sum types,
+`json2`, `regex`, `math.big`, `crypto.sha256`… ([testdata/library](testdata/library) is a
+page of them, checked in Chrome). `time.now()` is the browser's clock, in UTC, `rand` starts
+from it, `crypto.rand` gets its bytes from the browser, and `println` writes to its console.
+
+What a page does not give a program:
+
+- **Threads** (`spawn`, a channel that waits), waiting (`time.sleep` returns at once), files
+  and sockets. They compile, and are errors when the program gets there.
+- **The browser's own functions**, like `fetch` and `localStorage`: a component can't call
+  them yet ([docs/WEB-API-SUPPORT.md](docs/WEB-API-SUPPORT.md)).
+- **A function that captures** (`fn [x] () { … }`, or a method as a value): with V 0.5.3 it is
+  an error of the build. A newer V has room for 256 of each type, and nothing gives one back,
+  so a handler that makes one each time it runs comes to an end.
+- **Memory back.** The module has no garbage collector, so what V allocates stays until the
+  page is closed.
 
 ## Examples
 
-See [examples/](examples) for the authoring-experience reference. The compiler
-internals (phases 01–11) are implemented; the `vcsr` CLI and runtime library
-these apps import are the remaining roadmap.
+Each of the [examples](examples) is an app to build and open, with its screenshot:
+[counter](examples/counter), the smallest; [template-basics](examples/template-basics),
+[styling](examples/styling), [conditional](examples/conditional), [todo](examples/todo),
+[forms](examples/forms) and [components](examples/components) show a part of vcsr each.
 
-- [examples/counter](examples/counter) — the minimum: one component, signals, a
-  computed value, scoped CSS. **Runs through the real pipeline** — its README
-  shows the actual `counter.gen.v` vcsr emits.
-- [examples/spa](examples/spa) — the target-dialect illustration: router + code
-  splitting (a lazy route), a shared component hoisted to core, a global store,
-  two-way binding, list rendering, async fetch.
-- [examples/serve-with-vanilla](examples/serve-with-vanilla) — serving a built
-  `dist/` bundle with the vanilla HTTP server.
+- [examples/serve-with-vanilla](examples/serve-with-vanilla) — a server of your own for a
+  `dist/`, with vanilla.
+- [examples/spa](examples/spa) — how a larger app is to look when the roadmap is done: a
+  router, a lazy route, `fetch`. It does not run yet.
 
-For a complex app **running live in a browser** (compiled C→wasm on vcsr's DOM
-runtime), see [testdata/dashboard-app](testdata/dashboard-app) +
-[tools/browser-smoke](tools/browser-smoke).
+[testdata/dashboard-app](testdata/dashboard-app) is an app that comes with its module,
+written in C: `vcsr build` makes the page around that one too.
 
 ## Serving it with vanilla
 
@@ -247,16 +254,17 @@ ABI-conformance spec (phase 11); each has a spec file under `tests/`. A phase is
 | 05 ✅ | [phase_05_scoped_css_test.v](tests/phase_05_scoped_css_test.v) | parse a `.css` file → scope (by attribute) + tree-shake + cascade-safe bundle — **implemented** ([css/](css)) |
 | 06 ✅ | [phase_06_router_codesplit_test.v](tests/phase_06_router_codesplit_test.v) | route table → core/lazy chunk plan — **implemented** ([router/](router)) |
 | 07 ✅ | [phase_07_wasm_linking_test.v](tests/phase_07_wasm_linking_test.v) | core MAIN + side modules over shared memory — **implemented** ([wasm/](wasm)) |
-| 08 ✅ | [phase_08_bundle_emit_test.v](tests/phase_08_bundle_emit_test.v) | dist/ emission, hashing, brotli, sourcemaps — **implemented** ([bundle/](bundle)) |
+| 08 ✅ | [phase_08_bundle_emit_test.v](tests/phase_08_bundle_emit_test.v) | dist/ emission, hashing, brotli — **implemented** ([bundle/](bundle)) |
 | 09 ✅ | [phase_09_vanilla_manifest_test.v](tests/phase_09_vanilla_manifest_test.v) | manifest + a `static_assets`-consumable `dist/` (vanilla serves it) — **implemented** ([manifest/](manifest)) |
 | 10 ✅ | [phase_10_e2e_test.v](tests/phase_10_e2e_test.v) | optimization passes + full build → servable bundle (served by vanilla) — **implemented** ([bundle/](bundle)) |
 | 11 ✅ | [phase_11_abi_conformance_test.v](tests/phase_11_abi_conformance_test.v) | the WASM ABI is **language-neutral**: a non-V module (Rust/Zig/C/WAT) honoring the contract conforms — **implemented** ([wasm/](wasm)), [docs/WASM-ABI.md](docs/WASM-ABI.md), fixtures in [tests/fixtures/abi/](tests/fixtures/abi) |
-| 12 🚧 | [12](tests/phase_12_runtime_signals_test.v) · [13](tests/phase_13_runtime_ffi_test.v) · [14](tests/phase_14_runtime_engine_test.v) · [15](tests/phase_15_runtime_app_test.v) · [counter](examples/counter/src/counter_test.v) | the **runtime library** the generated code imports. Slice 1 (reactive core `Signal`/`effect` with dynamic dependency tracking + disposal, [signal.v](signal.v)) ✅, slice 2 (`js` FFI substrate `JsValue` get/set/call/new + mock host, [js_ffi.v](js_ffi.v)) ✅, slice 3 (Template/bind engine: `instance()` clone → `bind_*` reactive slots → `View`, [runtime/runtime.v](runtime/runtime.v)) ✅, slice 4 (app runtime: `Component`/`new_app`/`render`/`mount`/`unmount`/`document`, cross-component state via shared signals, [runtime/app.v](runtime/app.v)) ✅, slice 5 (the generated `counter` triplet **compiles and reacts** end-to-end against the runtime — `v -enable-globals test examples/counter/src/`) ✅. **The loop from a triplet to a running app is closed** on the native backend. Remaining: browser-wasm emission + the wasm DOM backend (the native mock proves the logic). |
+| 12 ✅ | [12](tests/phase_12_runtime_signals_test.v) · [13](tests/phase_13_runtime_ffi_test.v) · [14](tests/phase_14_runtime_engine_test.v) · [15](tests/phase_15_runtime_app_test.v) · [counter](examples/counter/src/counter_test.v) | the **runtime library** the generated code imports. Slice 1 (reactive core `Signal`/`effect` with dynamic dependency tracking + disposal, [signal.v](signal.v)) ✅, slice 2 (`js` FFI substrate `JsValue` get/set/call/new + mock host, [js_ffi.v](js_ffi.v)) ✅, slice 3 (Template/bind engine: `instance()` clone → `bind_*` reactive slots → `View`, [runtime/runtime.v](runtime/runtime.v)) ✅, slice 4 (app runtime: `Component`/`new_app`/`render`/`mount`/`unmount`/`document`, cross-component state via shared signals, [runtime/app.v](runtime/app.v)) ✅, slice 5 (the generated `counter` triplet **compiles and reacts** end-to-end against the runtime — `v -enable-globals test examples/counter/src/`) ✅. |
+| 20 ✅ | [phase_20_build_from_source_test.v](tests/phase_20_build_from_source_test.v) | `vcsr build` from the components of a folder: the entry, V → C → wasm, the page and the server around it — **implemented** ([toolchain/](toolchain), [bundle/](bundle), [serve/](serve)); needs a wasi-sdk, and says so without one |
 
 ### Building & testing
 
 All modules (`ast`, `parser`, `slots`, `bind`, `component`, `css`, `router`,
-`wasm`, `manifest`, `bundle`) are plain V under the `vcsr` module name. To
+`wasm`, `manifest`, `toolchain`, `bundle`, `serve`) are plain V under the `vcsr` module name. To
 resolve `import vcsr.*`, put the repo on V's module path (clone it as `vcsr/`,
 or symlink it). Phase 10 also serves through vanilla, so the `vanilla` module
 must be on the path too (`v install enghitalo.vanilla`, or symlink a checkout as
@@ -265,7 +273,7 @@ must be on the path too (`v install enghitalo.vanilla`, or symlink a checkout as
 ```sh
 ln -s "$PWD" ~/.vmodules/vcsr                          # make `import vcsr.*` resolve
 v install enghitalo.vanilla                            # for phase 10 (vanilla.static_assets)
-v -enable-globals test tests/                          # all 12 phases — pass
+make test                                              # every phase, and the examples' own tests
 ```
 
 `tests/`, `cmd/vcsr/` and `examples/serve-with-vanilla/` each carry their own
@@ -277,30 +285,23 @@ program being built, so with the vcsr root as project root, the stdlib
 its effect stack in a global — natural for the single-threaded wasm guest it
 targets. Phases 01–11 don't need it; the whole suite runs fine with it on.
 
-The whole suite is green. Two things the bundle phases rely on: `node` (for
-brotli — V has no brotli) and the prebuilt browser-ABI `.wasm` under
-`testdata/*/build/` (committed **inputs**, authored with clang/wat2wasm; V can't
-yet emit browser wasm — see the status note above). The bundled `dist/` is
-vcsr-generated output and is **not** committed — the tests regenerate it (phase
-09 builds it in `testsuite_begin`; 08/10 build it directly).
+The bundle phases need `node` (for brotli — V has no brotli) and the module that comes with
+each app of `testdata/*/build/`, and phase 20 needs a wasi-sdk to compile one. A `dist/` is
+what vcsr writes, and is **not** committed.
 
 ### Real-browser validation
 
-Beyond the socket-free phase-10 contract, [tools/browser-smoke/](tools/browser-smoke)
-loads a built `dist/` in a real headless Chrome (Playwright) and asserts the wasm
-instantiates, mounts, and renders. Two apps:
+`make examples` builds every example, and the pages of edge cases in `testdata/`, with
+`vcsr build --release`, and opens each in Chrome: [tools/browser-smoke](tools/browser-smoke)
+clicks and types on it, and fails on any error of the page. `make examples RELEASE=` does it
+with the quick builds.
 
-- `testdata/fixture-app` — the minimal bundle (18 checks).
-- `testdata/dashboard-app` — **"vcsr console"**, a complex C→wasm32 app on the
-  integer-handle DOM runtime: reactive state, events, computed values, list
-  rendering, async `fetch`, `localStorage`-persisted theme, conditional views,
-  and theming — exercised with real clicks/typing (14 checks; screenshots
-  committed).
+Two more apps come with a module that is not V, and have a script each:
 
 ```sh
-cd tools/browser-smoke && npm install
-node browser-smoke.mjs        # fixture-app
-node dashboard-smoke.mjs      # dashboard-app
+cd tools/browser-smoke && npm ci
+node browser-smoke.mjs        # testdata/fixture-app, the smallest there can be
+node dashboard-smoke.mjs      # testdata/dashboard-app, written in C
 ```
 
 ## Contributing & engineering guidelines

@@ -5,9 +5,9 @@
 // components moving with the focus and the state they have.
 import { at, checkSteps } from '../../tools/browser-smoke/steps.mjs';
 
-export default async (page, { ok }) => {
+export default async (page, { ok, stats }) => {
   const click = (sel) => page.click(at(sel));
-  const handles = () => page.evaluate(async () => (await import('./vcsr_host.js')).stats().handles);
+  const handles = async () => (await stats()).handles;
 
   await checkSteps(page, import.meta.url, ok);
 

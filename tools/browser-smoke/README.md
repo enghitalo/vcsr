@@ -6,18 +6,17 @@ step further: it loads that `dist/` in a **real browser** and asserts the
 WebAssembly module actually instantiates, mounts, and renders.
 
 It's the live proof of the core thesis: `index.html` ships an **empty
-`<body>`** → the loader streaming-instantiates `core.<hash>.wasm` → the module
+`<div id="app">`** → the loader streaming-instantiates `core.<hash>.wasm` → the module
 hands its **embedded HTML skeleton** (verbatim bytes from the wasm data segment)
 across the host boundary → the host injects it into the DOM.
 
 Harnesses:
 
-- **`example.mjs`** — any wasm example under `examples/`: serves
-  `examples/<name>/wasm`, waits for the mount, runs the example's own
-  `check.mjs` (real clicks/typing + assertions), fails on any page or console
-  error, and writes the README screenshot (`examples/<name>/screenshot.png`,
-  framed around `#app`). `make examples` / `make screenshots` run it for every
-  example.
+- **`example.mjs`** — any app that `vcsr build` made: serves its `dist/`, waits for
+  the mount, runs the app's own `check.mjs` (real clicks/typing + assertions), fails on
+  any page or console error, and writes the README screenshot
+  (`examples/<name>/screenshot.png`, framed around `#app`). `make examples` runs it for
+  every example and for the edge cases in `testdata/`, `make screenshots` for the examples.
 - **`browser-smoke.mjs`** — the minimal `testdata/fixture-app` (18 checks).
 - **`dashboard-smoke.mjs`** — the complex `testdata/dashboard-app` ("vcsr
   console"): a C→wasm32 app on the integer-handle DOM runtime exercising
@@ -34,7 +33,7 @@ fixture's `dist/`). Then:
 
 ```sh
 make browser-deps           # npm ci here: Playwright only — the run drives your installed Chrome
-node example.mjs ../../examples/counter   # after `vcsr wasm examples/counter/src`
+node example.mjs ../../examples/counter   # after `vcsr build examples/counter`
 node browser-smoke.mjs      # serves ../../testdata/fixture-app/dist, drives Chrome, asserts, screenshots
 node dashboard-smoke.mjs    # the complex dashboard app (vcsr build testdata/dashboard-app first)
 ```
@@ -73,5 +72,4 @@ serving contract is already covered, socket-free, by phase 10.
 The fixture's `core.wasm` is the smallest possible browser-ABI module, so the
 rendered DOM is just `<main><h1></h1><button>+1</button></main>` — visually
 sparse on purpose. The point is the path (wasm → host → DOM), not the pixels.
-V cannot yet emit a browser-ready wasm module, so this is a prebuilt browser-ABI
-fixture; see [docs/WASM-PATHS-ANALYSIS.md](../../docs/WASM-PATHS-ANALYSIS.md).
+What V compiles to is checked by `example.mjs`, on each of the examples.

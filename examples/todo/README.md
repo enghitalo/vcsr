@@ -8,8 +8,8 @@ while it changes, with a list inside each row.
 ## Run it
 
 ```sh
-vcsr wasm examples/todo/src
-vcsr serve examples/todo/wasm     # open http://localhost:3000
+vcsr build examples/todo
+vcsr serve examples/todo     # open http://localhost:3000
 ```
 
 Open a todo that has steps, then **Sort A–Z**: it moves, and it is still open.
@@ -60,6 +60,6 @@ A row can be a component too: see [components](../components).
 ## Files
 
 - the triplet `todos.{v,html,css}`
-- a browser entry that mounts the view into `#app`, and a native entry
+- [index.html](index.html), the page around it, with the styles of the whole page
 - the native test [src/todos_test.v](src/todos_test.v) (`make test`)
 - the browser check [check.mjs](check.mjs) (`make examples`)

@@ -3,11 +3,12 @@
 //   node example.mjs ../../examples/<name>          # check + write <name>/screenshot.png
 //   node example.mjs ../../examples/<name> --no-shot
 //
-// Serves <example>/wasm (what `vcsr wasm <example>/src` emits) from this one Node
+// Serves <example>/dist (what `vcsr build <example>` writes) from this one Node
 // process (same safety design as browser-smoke.mjs: one server + one browser,
 // hard timeout), waits for the app to mount, then runs <example>/check.mjs if it
-// exists: `export default async (page, { ok, shot }) => { ... }` drives the page
-// and asserts with ok(cond, msg). Any page error or console error fails the run.
+// exists: `export default async (page, { ok, shot, stats, errors }) => { ... }` drives the
+// page and asserts with ok(cond, msg). Any page error or console error fails the run, but
+// one that the check wanted and took out of `errors`.
 // The final state is captured to <example>/screenshot.png for the README.
 import http from 'node:http';
 import { readFileSync, existsSync, statSync } from 'node:fs';
@@ -16,10 +17,10 @@ import { pathToFileURL } from 'node:url';
 import { launchChrome } from './launch.mjs';
 
 const EX = path.resolve(process.argv[2] || '');
-const DIR = path.join(EX, 'wasm');
+const DIR = path.join(EX, 'dist');
 const SHOT = !process.argv.includes('--no-shot');
-if (!existsSync(path.join(DIR, 'core.wasm'))) {
-  console.error(`No ${DIR}/core.wasm — build it first: vcsr wasm ${path.join(EX, 'src')}`);
+if (!existsSync(path.join(DIR, 'index.html'))) {
+  console.error(`No ${DIR} — build it first: vcsr build ${EX}`);
   process.exit(1);
 }
 setTimeout(() => { console.error('!! safety timeout (60s)'); process.exit(2); }, 60_000).unref();
@@ -52,6 +53,9 @@ const shot = async (name) => {
     : undefined;
   return page.screenshot({ path: path.join(EX, name), clip });
 };
+// what the page holds for the module (see stats in runtime/vcsr_host.js, which the script of
+// the page is)
+const stats = () => page.evaluate(async () => (await import(document.querySelector('script[type=module]').src)).stats());
 try {
   console.log(`${path.basename(EX)}:`);
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
@@ -59,7 +63,7 @@ try {
     || document.documentElement.dataset.vcsrError, null, { timeout: 15_000 });
   ok(!(await page.evaluate(() => document.documentElement.dataset.vcsrError)), 'wasm booted and mounted');
   const check = path.join(EX, 'check.mjs');
-  if (existsSync(check)) await (await import(pathToFileURL(check).href)).default(page, { ok, shot });
+  if (existsSync(check)) await (await import(pathToFileURL(check).href)).default(page, { ok, shot, stats, errors });
   ok(errors.length === 0, `no page/console errors${errors.length ? ': ' + errors.join(' | ') : ''}`);
   if (SHOT) { await shot('screenshot.png'); console.log('  📸', path.join(path.relative(process.cwd(), EX), 'screenshot.png')); }
 } catch (e) {

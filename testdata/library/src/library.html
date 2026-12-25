@@ -1,0 +1,19 @@
+<main class="library">
+  <dl class="same">
+    <dt>json</dt><dd>{{ json }}</dd>
+    <dt>maps</dt><dd>{{ maps }}</dd>
+    <dt>sorting</dt><dd>{{ sorting }}</dd>
+    <dt>types</dt><dd>{{ types }}</dd>
+    <dt>numbers</dt><dd>{{ numbers }}</dd>
+    <dt>texts</dt><dd>{{ texts }}</dd>
+    <dt>codes</dt><dd>{{ codes }}</dd>
+    <dt>dates</dt><dd>{{ dates }}</dd>
+  </dl>
+  <p class="born">{{ born }}</p>
+  <p class="ids"><b @for="id in ids">{{ id }} </b></p>
+  <p class="token">{{ token }}</p>
+  <button class="tell" @click="tell">tell</button> <button class="write" @click="write">write</button> <button class="fail" @click="fail">fail</button>
+  <p class="now">{{ now }}</p>
+  <p class="waited">{{ waited }}</p>
+  <p class="file">{{ file }}</p>
+</main>
