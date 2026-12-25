@@ -109,6 +109,12 @@ fn test_cond_binding_toggles_node() {
 	assert b.reads == ['ok']
 }
 
+fn test_cond_reads_every_condition_of_its_chain() {
+	p := plan('<div><span @if="a > 1">x</span><span @else-if="b && a">y</span><span @else>{{ c }}</span></div>')
+	assert p.bindings.len == 1
+	assert p.bindings[0].reads == ['a', 'b'] // `c` is read by the @else row's own binding
+}
+
 fn test_cond_drops_none_literal() {
 	p := plan('<div><span @if="report != none">x</span></div>')
 	assert p.bindings[0].reads == ['report'] // `none` is excluded

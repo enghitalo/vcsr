@@ -67,7 +67,7 @@ same-basename `.html`/`.css`.
 | Interpolation | `{{ expr }}` |
 | Event | `@click="handler"` / `@click="count.set(0)"`, modifiers `@submit.prevent` |
 | Two-way bind | `@bind="signal"` |
-| Conditional | `@if="cond"` |
+| Conditional | `@if="cond"`, then `@else-if="cond"` / `@else` on the next siblings |
 | List | `@for="item in items"` + `:key="item.id"` |
 | Dynamic class | `class:done="item.done"` |
 | Static prop | `<Button label="ok" />` |

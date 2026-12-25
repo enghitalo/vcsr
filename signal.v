@@ -54,22 +54,64 @@ struct ClosureBox {
 @[heap]
 pub struct Effect {
 mut:
+	order    u64 // when it runs among the effects one write triggers (see new_effect)
 	action   fn (ctx voidptr) = unsafe { nil }
 	ctx      voidptr
 	box      &ClosureBox = unsafe { nil } // set only by the closure-API conveniences
 	cleanups []Cleanup // detach records for the signals subscribed on the last run
 	disposed bool
+	stopped  bool // it never settles: the current flush runs it no more
 }
 
+// Loop counts the times effect `order` sent a flush back: its run triggered that
+// effect again, or an older one. Effects that never settle keep doing that.
+struct Loop {
+	order u64
+mut:
+	turns int
+}
+
+// max_turns is how many turns of one loop a flush runs before it stops the effect
+// that closes it.
+const max_turns = 1000
+
+// max_turns_back bounds a whole flush, for a loop closed by a new effect each time
+// (one of a row that every turn builds again). It is far above what one write to
+// a long list needs.
+const max_turns_back = 100_000
+
+// view_order is added to the order of the effects that patch the page, so they
+// run after the ones that only compute state.
+const view_order = u64(1) << 63
+
 __global (
+	vcsr_effect_count u64 // effects created so far
 	vcsr_effect_stack []&Effect
+	vcsr_queue        []&Effect // triggered effects, by order; those before vcsr_queue_head have run
+	vcsr_queue_head   int
+	vcsr_loops        []Loop // the loops of the current flush, the newest closing effect first
+	vcsr_flushing     bool // effects are running: a write only queues what it triggers
+	vcsr_untracked    int // >0 inside untrack_begin()/untrack_end(): reads do not subscribe
 )
+
+// untrack_begin opens a region in which Signal.get() does NOT subscribe the
+// running effect (closure-free `untrack`: pair it with untrack_end). Regions
+// nest. An effect that is created or re-run inside the region still tracks its
+// OWN reads — run_tracked resets the depth for the run and restores it after.
+pub fn untrack_begin() {
+	vcsr_untracked++
+}
+
+// untrack_end closes the region opened by the matching untrack_begin.
+pub fn untrack_end() {
+	vcsr_untracked--
+}
 
 // Signal[T] is a reactive cell: a value plus its subscriber effects.
 pub struct Signal[T] {
 mut:
 	val  T
-	subs []&Effect
+	subs []&Effect // oldest first (by Effect.order)
 }
 
 // signal creates a reactive cell holding `v`. It returns a HEAP reference so the
@@ -82,29 +124,43 @@ pub fn signal[T](v T) &Signal[T] {
 	}
 }
 
-// get reads the value and subscribes the currently-running effect (if any),
-// recording on that effect how to unsubscribe again — so a later run that stops
-// reading this signal can drop the dependency. The cleanup is closure-free: it
-// stores `voidptr(s)` plus `unsubscribe_signal[T]` (a top-level generic fn).
+// get reads the value and subscribes the currently-running effect (if any, and
+// not inside an untracked region), recording on that effect how to unsubscribe
+// again — so a later run that stops reading this signal can drop the
+// dependency. The cleanup is closure-free: it stores `voidptr(s)` plus
+// `unsubscribe_signal[T]` (a top-level generic fn). An effect disposed in the
+// middle of its own run subscribes to nothing more: nothing would detach it.
 pub fn (mut s Signal[T]) get() T {
-	if vcsr_effect_stack.len > 0 {
+	if vcsr_untracked == 0 && vcsr_effect_stack.len > 0 {
 		mut e := vcsr_effect_stack.last()
-		mut seen := false
-		for x in s.subs {
-			if voidptr(x) == voidptr(e) {
-				seen = true
-				break
-			}
-		}
-		if !seen {
-			s.subs << e
-			e.cleanups << Cleanup{
-				sig:    voidptr(s)
-				detach: unsubscribe_signal[T]
+		if !e.disposed {
+			i := s.position(e)
+			if i == s.subs.len || s.subs[i].order != e.order {
+				s.subs.insert(i, e)
+				e.cleanups << Cleanup{
+					sig:    voidptr(s)
+					detach: unsubscribe_signal[T]
+				}
 			}
 		}
 	}
 	return s.val
+}
+
+// position is where effect `e` is, or belongs, among the subscribers: the index
+// of the first one that is not older than it.
+fn (s &Signal[T]) position(e &Effect) int {
+	mut lo := 0
+	mut hi := s.subs.len
+	for lo < hi {
+		mid := (lo + hi) / 2
+		if s.subs[mid].order < e.order {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	return lo
 }
 
 // peek reads the value WITHOUT subscribing — use when you don't want a dependency.
@@ -112,13 +168,18 @@ pub fn (s &Signal[T]) peek() T {
 	return s.val
 }
 
+// subscriber_count is how many effects are subscribed to this signal right now:
+// what a teardown must bring back down (a view that leaks its effects shows up
+// here), so tests can check it.
+pub fn (s &Signal[T]) subscriber_count() int {
+	return s.subs.len
+}
+
 // unsubscribe removes effect `e` from this signal's subscribers.
 fn (mut s Signal[T]) unsubscribe(e &Effect) {
-	for i, x in s.subs {
-		if voidptr(x) == voidptr(e) {
-			s.subs.delete(i)
-			return
-		}
+	i := s.position(e)
+	if i < s.subs.len && s.subs[i].order == e.order {
+		s.subs.delete(i)
 	}
 }
 
@@ -131,17 +192,36 @@ fn unsubscribe_signal[T](sig voidptr, e &Effect) {
 	s.unsubscribe(e)
 }
 
-// set writes the value and re-runs every subscribed effect.
+// set writes the value and re-runs every subscribed effect before it returns.
+//
+// Effects run by order, whatever order the writes came in: the ones that only
+// compute state, then the ones that patch the page, each group oldest first. A
+// write made while effects run (by an effect, or by a handler that a node leaving
+// the page fires) queues its effects with the rest. So an @if, which is older than
+// the row it builds, always acts before that row's bindings do: under
+// `@if="items.len > 0"`, `{{ items[0] }}` never runs on an empty list.
 pub fn (mut s Signal[T]) set(v T) {
 	s.val = v
-	for mut e in s.subs.clone() {
-		run_tracked(mut e)
+	for e in s.subs {
+		queue_effect(e)
 	}
+	flush()
 }
 
 // update sets the value from a function of the current one.
 pub fn (mut s Signal[T]) update(f fn (T) T) {
 	s.set(f(s.val))
+}
+
+// new_effect makes an effect that has not run yet. `base` is 0, or view_order.
+fn new_effect(base u64, action fn (ctx voidptr), ctx voidptr, box &ClosureBox) &Effect {
+	vcsr_effect_count++
+	return &Effect{
+		order:  base + vcsr_effect_count
+		action: action
+		ctx:    ctx
+		box:    box
+	}
 }
 
 // --- effects: closure-free (codegen target) ---------------------------------
@@ -151,21 +231,23 @@ pub fn (mut s Signal[T]) update(f fn (T) T) {
 // its context — closure-free, so it runs on wasm. Use effect_handle_ctx to get a
 // disposable handle.
 pub fn effect_ctx(action fn (ctx voidptr), ctx voidptr) {
-	mut e := &Effect{
-		action: action
-		ctx:    ctx
-	}
-	run_tracked(mut e)
+	mut e := new_effect(0, action, ctx, unsafe { nil })
+	start(mut e)
 }
 
 // effect_handle_ctx is effect_ctx that returns the &Effect, so an owner (a
 // component instance) can dispose it on unmount — see (mut Effect) dispose.
 pub fn effect_handle_ctx(action fn (ctx voidptr), ctx voidptr) &Effect {
-	mut e := &Effect{
-		action: action
-		ctx:    ctx
-	}
-	run_tracked(mut e)
+	mut e := new_effect(0, action, ctx, unsafe { nil })
+	start(mut e)
+	return e
+}
+
+// view_effect_ctx is effect_handle_ctx for an effect that patches the page (what
+// the runtime binds a slot with): it runs after the effects that compute state.
+pub fn view_effect_ctx(action fn (ctx voidptr), ctx voidptr) &Effect {
+	mut e := new_effect(view_order, action, ctx, unsafe { nil })
+	start(mut e)
 	return e
 }
 
@@ -179,12 +261,8 @@ pub fn effect(f fn ()) {
 	mut box := &ClosureBox{
 		f: f
 	}
-	mut e := &Effect{
-		action: run_closure_box
-		ctx:    voidptr(box)
-		box:    box
-	}
-	run_tracked(mut e)
+	mut e := new_effect(0, run_closure_box, voidptr(box), box)
+	start(mut e)
 }
 
 // effect_handle is effect() that returns the &Effect for disposal. Same native-only
@@ -193,12 +271,18 @@ pub fn effect_handle(f fn ()) &Effect {
 	mut box := &ClosureBox{
 		f: f
 	}
-	mut e := &Effect{
-		action: run_closure_box
-		ctx:    voidptr(box)
-		box:    box
+	mut e := new_effect(0, run_closure_box, voidptr(box), box)
+	start(mut e)
+	return e
+}
+
+// view_effect is effect_handle for an effect that patches the page.
+pub fn view_effect(f fn ()) &Effect {
+	mut box := &ClosureBox{
+		f: f
 	}
-	run_tracked(mut e)
+	mut e := new_effect(view_order, run_closure_box, voidptr(box), box)
+	start(mut e)
 	return e
 }
 
@@ -206,6 +290,108 @@ pub fn effect_handle(f fn ()) &Effect {
 fn run_closure_box(ctx voidptr) {
 	b := unsafe { &ClosureBox(ctx) }
 	b.f()
+}
+
+// start gives a new effect its first run, right away. What that run writes is
+// queued like any write made while effects run.
+fn start(mut e Effect) {
+	outermost := !vcsr_flushing
+	vcsr_flushing = true
+	run_tracked(mut e)
+	if outermost {
+		vcsr_flushing = false
+		flush()
+	}
+}
+
+// queue_effect puts `e` among the effects to run, unless it is waiting there.
+fn queue_effect(e &Effect) {
+	mut lo := vcsr_queue_head
+	mut hi := vcsr_queue.len
+	for lo < hi {
+		mid := (lo + hi) / 2
+		if vcsr_queue[mid].order < e.order {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	if lo == vcsr_queue.len || vcsr_queue[lo].order != e.order {
+		vcsr_queue.insert(lo, e)
+	}
+}
+
+// flush runs the queued effects, and the ones they queue, until none is left.
+// Inside another flush it does nothing: that one gets to them.
+fn flush() {
+	if vcsr_flushing {
+		return
+	}
+	vcsr_flushing = true
+	mut turns_back := 0
+	for vcsr_queue_head < vcsr_queue.len {
+		mut e := vcsr_queue[vcsr_queue_head]
+		vcsr_queue_head++
+		if e.stopped {
+			continue
+		}
+		run_tracked(mut e)
+		// everything older had run, so what waits before `e` now, `e` triggered
+		if vcsr_queue_head == vcsr_queue.len || vcsr_queue[vcsr_queue_head].order > e.order {
+			continue
+		}
+		if count_turn(e.order) == max_turns {
+			e.stopped = true
+			eprintln('vcsr: an effect triggered itself ${max_turns} times for one write and stops here (does it set a signal it reads?)')
+		}
+		turns_back++
+		if turns_back == max_turns_back {
+			eprintln('vcsr: the effects of one write never settle: each runs at most once more (does a binding set a signal its @if reads?)')
+		}
+		if turns_back >= max_turns_back {
+			// no more turning back; what is ahead still runs, or the page would
+			// not show the state the loop left
+			for vcsr_queue_head < vcsr_queue.len && vcsr_queue[vcsr_queue_head].order <= e.order {
+				vcsr_queue_head++
+			}
+		}
+	}
+	for mut e in vcsr_queue {
+		e.stopped = false
+	}
+	vcsr_loops.clear()
+	vcsr_queue.clear()
+	vcsr_queue_head = 0
+	vcsr_flushing = false
+}
+
+// count_turn counts one more turn of the loop effect `order` closes, and says how
+// many it has had. The counts of older effects start again: they ran inside this
+// loop, so they are not what keeps it going.
+fn count_turn(order u64) int {
+	for vcsr_loops.len > 0 && vcsr_loops.last().order < order {
+		vcsr_loops.pop()
+	}
+	if vcsr_loops.len == 0 || vcsr_loops.last().order != order {
+		vcsr_loops << Loop{
+			order: order
+		}
+	}
+	vcsr_loops[vcsr_loops.len - 1].turns++
+	return vcsr_loops.last().turns
+}
+
+// yield_to_older is for an effect that lets handlers run in the middle of its
+// work: when what they wrote triggered older effects, it queues the running effect
+// again, after them, and returns true. The caller then stops there: what it was
+// about to do may rest on state those effects correct, or on a condition above it.
+pub fn yield_to_older() bool {
+	e := vcsr_effect_stack.last()
+	if vcsr_queue_head < vcsr_queue.len && vcsr_queue[vcsr_queue_head].order < e.order {
+		queue_effect(e)
+		return true
+	}
+	return false
 }
 
 // run_tracked detaches `e` from its previous dependencies, then runs it as the
@@ -218,9 +404,14 @@ fn run_tracked(mut e Effect) {
 		c.detach(c.sig, e)
 	}
 	e.cleanups = []
+	// An effect always tracks its own reads, even when it is created or
+	// re-run from inside another effect's untracked region.
+	saved_untracked := vcsr_untracked
+	vcsr_untracked = 0
 	push_effect(e)
 	e.action(e.ctx)
 	vcsr_effect_stack.pop()
+	vcsr_untracked = saved_untracked
 }
 
 // push_effect makes `e` the running effect. It takes `&Effect` rather than

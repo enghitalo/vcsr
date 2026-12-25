@@ -456,3 +456,50 @@ fn test_parse_html_folds_names_and_keeps_the_first_duplicate() {
 	assert t.root.children[1].tag == 'keygen' && t.root.children[1].children.len == 0 // void
 	assert t.root.children[2].attrs[0].name == 'viewBox' // SVG keeps its case
 }
+
+// --- @else-if / @else (roadmap 4) ---------------------------------------------
+
+fn test_parses_else_if_and_else_branches() {
+	kids := parse('<div><p @if="a">1</p><p @else-if="b > 1">2</p><p @else>3</p></div>').root.children
+	assert kids.len == 3
+	assert !kids[0].is_else && (kids[0].cond or { panic('no @if') }).expr == 'a'
+	assert kids[1].is_else && (kids[1].cond or { panic('no @else-if') }).expr == 'b > 1'
+	assert kids[2].is_else && kids[2].cond == none
+}
+
+fn test_else_follows_its_if_past_whitespace_and_comments_only() {
+	parse('<div>\n  <p @if="a">1</p>\n  <!-- or -->\n  <p @else>2</p>\n</div>')
+	expect_error('<div><p @if="a">1</p> or <p @else>2</p></div>', '@else', 'must directly follow')
+	expect_error('<div><p @if="a">1</p><b>x</b><p @else-if="b">2</p></div>', 'must directly follow')
+	expect_error('<div><p @if="a">1</p>{{ x }}<p @else>2</p></div>', 'must directly follow')
+	expect_error('<div><p @else>2</p></div>', 'must directly follow')
+	// @else ends the chain
+	expect_error('<div><p @if="a">1</p><p @else>2</p><p @else>3</p></div>', 'must directly follow')
+	expect_error('<div><p @if="a">1</p><p @else>2</p><p @else-if="b">3</p></div>', 'must directly follow')
+	// a chain does not reach into a child, or out of its parent
+	expect_error('<div><p @if="a"><b @else>1</b></p></div>', 'must directly follow')
+	expect_error('<div><section><p @if="a">1</p></section><p @else>2</p></div>', 'must directly follow')
+}
+
+fn test_else_takes_no_value_and_else_if_needs_one() {
+	expect_error('<div><p @if="a">1</p><p @else="b">2</p></div>', '@else', 'takes no value')
+	expect_error('<div><p @if="a">1</p><p @else-if>2</p></div>', '@else-if', 'needs a value')
+	// with a space it would be a plain @else beside an attribute called `if`
+	expect_error('<div><p @if="a">1</p><p @else if="b">2</p></div>', 'write @else-if')
+	expect_error('<div><p @if="a">1</p><Badge @else if="b"/></div>', 'write @else-if')
+	expect_error('<div><p @if="a">1</p><p @else-if=" ">2</p></div>', '@else-if', 'needs a value')
+}
+
+fn test_an_element_takes_one_conditional_directive_and_none_with_for() {
+	expect_error('<div><p @if="a" @else>1</p></div>', 'one of @if, @else-if and @else')
+	expect_error('<div><p @if="a">1</p><p @else-if="b" @else>2</p></div>', 'one of @if, @else-if and @else')
+	expect_error('<div><p @if="a" @if="b">1</p></div>', 'one of @if, @else-if and @else')
+	expect_error('<ul><li @for="x in xs" @if="x">1</li></ul>', 'both @for and @if/@else')
+	expect_error('<ul><li @if="a">1</li><li @else @for="x in xs">1</li></ul>', 'both @for and @if/@else')
+}
+
+fn test_a_component_can_be_a_branch() {
+	kids := parse('<div><Spinner @if="busy" /><Table @else :rows="rows" /></div>').root.children
+	assert kids.map(it.kind) == [NodeKind.component, .component]
+	assert !kids[0].is_else && kids[1].is_else
+}

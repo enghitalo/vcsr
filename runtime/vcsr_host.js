@@ -8,7 +8,8 @@
 // The wasm module owns no DOM: it asks the host to parse its template skeletons
 // once, clone them, and patch the slot nodes it holds by integer handle. DOM
 // nodes cross the boundary as indices into H; strings as (ptr, len) into the
-// module's linear memory.
+// module's linear memory. A handle keeps its node (and the tree the node is in)
+// alive until the module gives it back with host_free.
 
 // ignoreBOM: a string that starts with U+FEFF keeps it (the default drops it)
 const td = new TextDecoder('utf-8', { ignoreBOM: true });
@@ -23,14 +24,41 @@ function nthComment(el, k) {
   throw new Error(`vcsr: anchor ${k} not found in <${el.localName}>`);
 }
 
+// The value a two-way binding gave each <select>. A select can only hold the
+// value of an option it has, so when a row inside it comes or goes it is given
+// its value again (and shows nothing while no option has it).
+const chosen = new WeakMap();
+function reselect(parent) {
+  const s = parent.closest('select');
+  if (s && chosen.has(s)) s.value = chosen.get(s);
+}
+
+// node handles the modules on this page hold right now (see stats)
+let live = 0;
+
+// stats reports what the host is holding for the wasm side, so a check can tell
+// that a view that went away gave back every handle it took:
+//   (await import('./vcsr_host.js')).stats().handles
+export function stats() { return { handles: live }; }
+
 export async function boot(wasmUrl = './core.wasm') {
   let exp = null;
   let dispatch, inputPtr, dispatchInput;   // the module's callbacks (host_init)
   const mem = () => exp.memory;
   const rd = (p, l) => td.decode(new Uint8Array(mem().buffer, p, l));
 
+  const T = [];                          // parsed skeletons: int -> the node holding the root
   const H = [];                          // handle table: int -> DOM node
-  const ref = (o) => { H.push(o); return H.length - 1; };
+  const free = [];                       // handles given back, reused first
+  const ref = (o) => {
+    live++;
+    if (free.length) { const h = free.pop(); H[h] = o; return h; }
+    H.push(o); return H.length - 1;
+  };
+  const unref = (h) => {
+    if (H[h] == null) throw new Error(`vcsr: node handle ${h} given back twice`);
+    H[h] = null; free.push(h); live--;
+  };
 
   const env = {
     // the module's callback entry points arrive as function-table indices
@@ -38,13 +66,18 @@ export async function boot(wasmUrl = './core.wasm') {
       const t = exp.__indirect_function_table;
       dispatch = t.get(d); inputPtr = t.get(ip); dispatchInput = t.get(di);
     },
-    // templates: the host's HTML parser builds each skeleton once
-    host_register_template(p, l) {
+    // templates: the host's HTML parser builds each skeleton once (the module
+    // registers a skeleton once, and keeps it for as long as it runs)
+    // A row whose root is SVG or MathML is parsed inside <svg> / <math> (`wrap`):
+    // on its own, `<circle>` would be an unknown HTML element.
+    host_register_template(p, l, wp, wl) {
       const t = document.createElement('template');
-      t.innerHTML = rd(p, l).trim();
-      return ref(t);
+      const html = rd(p, l).trim(), wrap = rd(wp, wl);
+      t.innerHTML = wrap ? `<${wrap}>${html}</${wrap}>` : html;
+      T.push(wrap ? t.content.firstElementChild : t.content);   // what holds the root
+      return T.length - 1;
     },
-    host_clone(t) { return ref(H[t].content.firstElementChild.cloneNode(true)); },
+    host_clone(t) { return ref(T[t].firstElementChild.cloneNode(true)); },
     // walk element children by the integer path (DOM .children is element-only)
     host_slot_at(root, pathPtr, n) {
       const dv = new DataView(mem().buffer);
@@ -63,22 +96,49 @@ export async function boot(wasmUrl = './core.wasm') {
     // patches (textContent on an anchor comment sets its data)
     host_set_text(h, p, l) { H[h].textContent = rd(p, l); },
     host_set_attr(h, np, nl, vp, vl) { H[h].setAttribute(rd(np, nl), rd(vp, vl)); },
-    host_set_value(h, p, l) { H[h].value = rd(p, l); },
+    host_set_value(h, p, l) {
+      const n = H[h], v = rd(p, l);
+      if (n.localName === 'select') chosen.set(n, v);
+      n.value = v;
+    },
     host_toggle_class(h, np, nl, on) { H[h].classList.toggle(rd(np, nl), on !== 0); },
     host_add_style(p, l) {
       const s = document.createElement('style');
       s.textContent = rd(p, l);
       document.head.appendChild(s);
     },
-    // events: the module is called back by index; default actions are left alone
-    host_on(h, ep, el, cb) { H[h].addEventListener(rd(ep, el), () => dispatch(cb)); },
-    host_on_input(h, cb) {
+    // events: the module is called back with the listener it registered (an id
+    // and its generation; the module ignores one it has freed, so a listener
+    // on a node that left the page is harmless); default actions are left alone
+    host_on(h, ep, el, id, gen) { H[h].addEventListener(rd(ep, el), () => dispatch(id, gen)); },
+    host_on_input(h, id, gen) {
       H[h].addEventListener('input', (e) => {
         const b = te.encode(e.target.value ?? '');
         const p = inputPtr(b.length);
         new Uint8Array(mem().buffer).set(b, p);
-        dispatchInput(cb, p, b.length);
+        dispatchInput(id, gen, p, b.length);
       });
+    },
+    // rows: place a node right before an anchor, in the anchor's parent. A node
+    // that is on the page already is MOVED where the browser can do that, so it
+    // keeps its focus, selection and running animations (insertBefore takes the
+    // node out and puts it back, which resets them).
+    host_insert_before(h, a) {
+      const n = H[h], at = H[a], par = at.parentNode;
+      if (par.moveBefore && n.isConnected && par.isConnected) par.moveBefore(n, at);
+      else par.insertBefore(n, at);
+      reselect(par);
+    },
+    host_remove(h) {   // a no-op for a node that has no parent
+      const n = H[h], par = n.parentNode;
+      n.remove();
+      if (par) reselect(par);
+    },
+    // give handles back: the nodes are the browser's to collect from here on
+    host_free(h) { unref(h); },
+    host_free_all(p, n) {
+      const dv = new DataView(mem().buffer);
+      for (let k = 0; k < n; k++) unref(dv.getInt32(p + k * 4, true));
     },
     host_mount(root, sp, sl) {
       const sel = rd(sp, sl);

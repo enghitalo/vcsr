@@ -1,8 +1,9 @@
 <!-- The edge cases the review of PR #15 found (#16–#33). Both checks compare
      the render with ../expected.html. -->
 <main class="edges">
-  <!-- #16 #28: @if/@for mount; their rows render at roadmap 4/5, until then
-       the anchor shows the live condition and count -->
+  <!-- #16 #28: @if renders the branch that holds before its (empty) anchor;
+       @for mounts, and until its rows render (roadmap 5) its anchor shows the
+       live count -->
   <section class="if"><p @if="open">shown</p><button class="toggle" @click="toggle">toggle</button></section>
   <ul class="for"><li @for="x in items">{{ x }}</li></ul>
   <button class="add" @click="add">add</button>
@@ -53,4 +54,40 @@
   <button class="go" @click="go('/about/${first.get()}')">go</button>
   <ul class="range"><li @for="i in 0..n">{{ i }}</li></ul>
   <p class="bom">&#xFEFF;{{ n }}</p>
+
+  <!-- roadmap 4: an @if chain between text, with a comment and whitespace
+       between its branches; a row that is a table row, and rows in <svg>
+       (parsed inside one, or they would not be SVG elements) -->
+  <p class="chain">a <b @if="open">yes</b> <!-- c --> <i @else-if="n > 300">big</i>
+    <u @else>no {{ first }}</u> z</p>
+  <table class="rows"><tbody><tr @if="open"><td>{{ n }}</td></tr></tbody></table>
+  <svg class="pic" viewBox="0 0 10 10"><circle @if="open" cx="5" cy="5" :r="n / 100"></circle><linearGradient @else gradientUnits="userSpaceOnUse"></linearGradient></svg>
+
+  <!-- a condition guards its row: `items[0]` never runs on an empty list, also
+       after a write to `first` made the @if read both signals again; a child
+       component as a branch leaves only the anchor until roadmap 7 -->
+  <p class="guard"><b @if="first != '' && items.len > 0">{{ items[0] }}</b></p>
+  <button class="clear" @click="items.set([]string{})">clear</button>
+  <p class="mixed"><Link @if="open" to="/">Home</Link><b @else>closed</b></p>
+
+  <!-- an <option> that comes and goes in a bound <select>; HTML inside an SVG
+       <desc>; the same markup as an SVG row and as an HTML row; `match` and `if`
+       as conditions; a handler above a row that types the row away; and a
+       handler that runs while a focused row leaves, and changes the conditions -->
+  <select class="lang" @bind="lang"><option value="en">EN</option><option @if="open" value="pt">PT</option></select>
+  <svg class="same"><desc>d <b @if="open">x</b></desc><a @if="open" class="l">hi</a></svg><a @if="open" class="l">hi</a>
+  <p class="match"><i @if="match n { 0 { true } else { open } }">m</i><u @else-if="if open { false } else { true }">i</u></p>
+  <div class="short" @input="counted"><input @if="q.len < 3" @bind="q"><b>{{ count }}</b></div>
+  <div class="swap" @focusout="items.set([]string{})"><button @if="edit" @click="edit.set(false)">done</button><b @else-if="items.len > 0">{{ items[0] }}</b></div>
+
+  <!-- a write made while another one runs its effects: emptying `tags` removes
+       the focused button, whose focusout writes `count`, which the row below
+       reads beside tags[0]; an <option> inside a <div> row; HTML in MathML -->
+  <div class="nested"><div @focusout="counted"><button @if="tags.len > 0" @click="tags.set([]string{})">clear</button></div><p @if="tags.len > 0">{{ tags[0] }} {{ count }}</p></div>
+  <select class="deep" @bind="deep"><option value="en">EN</option><optgroup @if="edit" label="more"><option value="pt">PT</option></optgroup></select>
+  <math class="ann"><semantics><mi>x</mi><annotation-xml encoding="text/html"><p @if="edit">html</p></annotation-xml></semantics></math>
+
+  <!-- the button that leaves empties the list the outer condition guards: the
+       outer @if takes its row away before the inner one builds its @else -->
+  <div class="outer"><section @if="jobs.len > 0"><div @focusout="jobs.set([]string{})"><button @if="busy" @click="busy.set(false)">go</button><b @else>{{ jobs[at] }}</b></div></section></div>
 </main>

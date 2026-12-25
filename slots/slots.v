@@ -15,7 +15,7 @@ pub enum SlotKind {
 	attr    // patch an attribute (`name`)
 	event   // addEventListener(`name`)
 	bind    // two-way bind to `target_expr`
-	cond    // @if: an anchor comment; `row` is the conditional content
+	cond    // @if: an anchor comment; `row` (or one of `elses`) renders before it
 	list    // @for: `row` is the per-item sub-template, keyed by `key_expr`
 	toggle  // class:name: class `name` is on while `expr` is true
 	classes // :class: the classes `expr` names are added beside the static ones
@@ -54,6 +54,15 @@ pub mut:
 	handler     string           // @event handler expression
 	modifiers   []string         // @event modifiers, e.g. ['prevent']
 	row         CompiledTemplate // sub-template for cond/list
+	elses       []ElseBranch     // @if: the @else-if / @else branches that follow it
+}
+
+// ElseBranch is one @else-if (`cond_expr` set) or @else (`cond_expr` empty)
+// branch of an @if slot.
+pub struct ElseBranch {
+pub:
+	cond_expr string
+	row       CompiledTemplate
 }
 
 // text_exprs lists the expressions a text slot renders.
@@ -65,6 +74,10 @@ pub struct CompiledTemplate {
 pub mut:
 	html  string
 	slots []SlotDesc
+	// wrap is 'svg' or 'math' for a row whose root element is SVG or MathML: the
+	// browser only reads `<circle>` as SVG inside an `<svg>`, so the skeleton is
+	// parsed inside one
+	wrap string
 }
 
 @[params]
@@ -83,24 +96,27 @@ pub fn compile(tree ast.Tree, opt CompileOpt) !CompiledTemplate {
 	if root.kind == .component {
 		return error('the root of a template must be an HTML element, not the component <${root.tag}>: wrap it in one')
 	}
-	if root.cond != none || root.each != none {
-		return error('the root element <${root.tag}> of a template cannot have @if or @for: wrap it in an element')
+	if root.cond != none || root.each != none || root.is_else {
+		return error('the root element <${root.tag}> of a template cannot have @if, @else or @for: wrap it in an element')
 	}
-	return compile_node(root, opt.scope_attr)!
+	return compile_node(root, opt.scope_attr, '')!
 }
 
-fn compile_node(root ast.Node, scope string) !CompiledTemplate {
+// compile_node compiles `root` as a template of its own: the component's, or a
+// row's. `ns` is the foreign content it sits in ('svg', 'math', or '' for HTML).
+fn compile_node(root ast.Node, scope string, ns string) !CompiledTemplate {
 	mut sl := []SlotDesc{}
-	html := serialize(root, []int{}, scope, mut sl)!
+	html := serialize(root, []int{}, scope, ns, mut sl)!
 	return CompiledTemplate{
 		html:  html
 		slots: sl
+		wrap:  if root.foreign && root.tag.to_lower() !in ['svg', 'math'] { ns } else { '' }
 	}
 }
 
-// serialize emits the static HTML for `node` (placed at `path`) and appends any
-// slots it contributes to `sl`.
-fn serialize(node ast.Node, path []int, scope string, mut sl []SlotDesc) !string {
+// serialize emits the static HTML for `node` (placed at `path`, inside foreign
+// content `ns`) and appends any slots it contributes to `sl`.
+fn serialize(node ast.Node, path []int, scope string, ns string, mut sl []SlotDesc) !string {
 	if node.kind == .component {
 		return anchor_html // the root of a @for/@if row (the rows don't render yet)
 	}
@@ -170,6 +186,15 @@ fn serialize(node ast.Node, path []int, scope string, mut sl []SlotDesc) !string
 		return s // void elements have no children and no closing tag
 	}
 	tag := node.tag.to_lower()
+	// what the children sit in: <svg>/<math> start foreign content, and
+	// <foreignObject>, <desc>, <mtext>… hold HTML again (as the parser tracks it)
+	inner_ns := if tag in ['svg', 'math'] {
+		tag
+	} else if node.foreign && parser.holds_html(node) {
+		''
+	} else {
+		ns
+	}
 	first_slot := sl.len
 	children := node.children.filter(it.kind != .comment) // user comments don't ship
 	has_interp := children.any(it.kind == .interpolation)
@@ -208,7 +233,10 @@ fn serialize(node ast.Node, path []int, scope string, mut sl []SlotDesc) !string
 			// parser did; write one more, so the one the author kept survives
 			s += '\n'
 		}
-		for child in children {
+		mut k := 0
+		for k < children.len {
+			child := children[k]
+			k++
 			if child.kind == .text {
 				// a `<` that is text here could be markup to the browser
 				// (`<?xml` is a bogus comment there, shifting the anchors); a
@@ -216,10 +244,11 @@ fn serialize(node ast.Node, path []int, scope string, mut sl []SlotDesc) !string
 				s += if node.raw_text { child.text } else { child.text.replace('<', '&lt;') }
 				continue
 			}
-			if child.kind == .element && child.each == none && child.cond == none {
+			if child.kind == .element && child.each == none && child.cond == none
+				&& !child.is_else {
 				mut cp := path.clone()
 				cp << ei
-				s += serialize(child, cp, scope, mut sl)!
+				s += serialize(child, cp, scope, inner_ns, mut sl)!
 				ei++
 				continue
 			}
@@ -243,17 +272,44 @@ fn serialize(node ast.Node, path []int, scope string, mut sl []SlotDesc) !string
 					anchor:      ai
 					source_expr: ea.source_expr
 					key_expr:    ea.key_expr
-					row:         compile_node(strip_each(child), scope)!
+					row:         compile_node(strip_each(child), scope, inner_ns)!
 				}
 			} else if c := child.cond {
-				// @if: the row is the conditional content
+				// @if: the branch that holds renders at the anchor. Its @else-if /
+				// @else siblings (past any whitespace) are the slot's other branches.
+				mut elses := []ElseBranch{}
+				for !child.is_else {
+					mut n := k
+					for n < children.len && children[n].kind == .text
+						&& children[n].text.trim_space() == '' {
+						n++
+					}
+					if n >= children.len || !children[n].is_else {
+						break
+					}
+					e := children[n]
+					k = n + 1
+					elses << ElseBranch{
+						cond_expr: if ec := e.cond { ec.expr } else { '' }
+						row:       compile_node(strip_cond(e), scope, inner_ns)!
+					}
+					if e.cond == none {
+						break // @else ends the chain
+					}
+				}
+				if child.is_else {
+					return error('@else-if on <${child.tag}> does not follow an @if')
+				}
 				sl << SlotDesc{
 					kind:      .cond
 					path:      path.clone()
 					anchor:    ai
 					cond_expr: c.expr
-					row:       compile_node(strip_cond(child), scope)!
+					row:       compile_node(strip_cond(child), scope, inner_ns)!
+					elses:     elses
 				}
+			} else if child.is_else {
+				return error('@else on <${child.tag}> does not follow an @if')
 			} // a component: where it mounts (roadmap 7); see anchor_html
 			s += anchor_html
 			ai++
@@ -276,5 +332,6 @@ fn strip_each(node ast.Node) ast.Node {
 fn strip_cond(node ast.Node) ast.Node {
 	mut c := node
 	c.cond = none
+	c.is_else = false
 	return c
 }

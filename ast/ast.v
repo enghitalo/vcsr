@@ -79,7 +79,8 @@ pub mut:
 	attr_bindings  []AttrBinding  // :name="expr" (elements)
 	events         []Event        // @name handlers
 	binding        ?Binding       // @bind
-	cond           ?Cond          // @if
+	cond           ?Cond          // @if, @else-if
+	is_else        bool           // @else / @else-if: a later branch of the previous sibling's @if
 	each           ?Each          // @for (+ :key)
 	class_bindings []ClassBinding // class:name
 	props          []Prop         // props (components)

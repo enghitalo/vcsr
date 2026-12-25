@@ -62,13 +62,26 @@ pub fn is_void(tag string) bool {
 	return !is_component_name(tag) && lower(tag) in void_elements
 }
 
+// html_holders are the SVG and MathML elements whose children the browser reads
+// as HTML again (so does <annotation-xml>, depending on its encoding).
+const html_holders = ['foreignobject', 'desc', 'title', 'mi', 'mo', 'mn', 'ms', 'mtext']
+
+// holds_html reports whether the children of `node`, an SVG or MathML element,
+// are HTML.
+pub fn holds_html(node ast.Node) bool {
+	tag := lower(node.tag)
+	return tag in html_holders || (tag == 'annotation-xml'
+		&& node.attrs.any(lower(it.name) == 'encoding'
+			&& lower(it.value) in ['text/html', 'application/xhtml+xml']))
+}
+
 struct Parser {
 	src  string
 	html bool // HTML mode (parse_html): a skeleton, read the way a browser reads it
 mut:
 	pos      int
 	preserve int // depth of <pre>/<textarea>/<listing> ancestors: whitespace is kept inside them
-	foreign  int // depth of <svg>/<math> ancestors (0 again inside <foreignObject>)
+	foreign  int // depth of <svg>/<math> ancestors (0 again where holds_html)
 }
 
 // parse_template parses the contents of a `.html` template file into a Tree
@@ -137,6 +150,7 @@ fn (mut p Parser) parse_element() !ast.Node {
 	mut source_expr := ''
 	mut key_expr := ''
 	mut has_for := false
+	mut conds := 0 // @if, @else-if and @else on this element
 
 	for {
 		p.skip_ws()
@@ -179,7 +193,7 @@ fn (mut p Parser) parse_element() !ast.Node {
 			}
 		} else if aname.starts_with('@') {
 			rest := aname[1..]
-			if rest in ['bind', 'if', 'for'] || rest.len == 0 || rest.starts_with('.') {
+			if rest in ['bind', 'if', 'else-if', 'for'] || rest.len == 0 || rest.starts_with('.') {
 				if aval.trim_space() == '' {
 					return error('${aname} on <${tag}> needs a value at ${p.at(apos)}')
 				}
@@ -188,10 +202,18 @@ fn (mut p Parser) parse_element() !ast.Node {
 				node.binding = ast.Binding{
 					target_expr: aval
 				}
-			} else if rest == 'if' {
+			} else if rest == 'if' || rest == 'else-if' {
+				conds++
 				node.cond = ast.Cond{
 					expr: aval
 				}
+				node.is_else = rest == 'else-if'
+			} else if rest == 'else' {
+				conds++
+				if aval.trim_space() != '' {
+					return error('@else on <${tag}> takes no value at ${p.at(apos)} (use @else-if="…")')
+				}
+				node.is_else = true
 			} else if rest == 'for' {
 				has_for = true
 				item_name, source_expr = split_for(aval) or {
@@ -251,6 +273,16 @@ fn (mut p Parser) parse_element() !ast.Node {
 		}
 	}
 
+	if node.is_else && node.cond == none
+		&& (node.attrs.any(it.name == 'if') || node.props.any(it.name == 'if')) {
+		return error('@else if on <${tag}> at ${p.at(open)}: write @else-if="…"')
+	}
+	if conds > 1 {
+		return error('<${tag}> at ${p.at(open)} takes one of @if, @else-if and @else, not several')
+	}
+	if has_for && conds > 0 {
+		return error('<${tag}> at ${p.at(open)} has both @for and @if/@else: put the condition on a wrapper element, or filter the list')
+	}
 	if has_for {
 		node.each = ast.Each{
 			item_name:   item_name
@@ -280,7 +312,7 @@ fn (mut p Parser) parse_element() !ast.Node {
 	saved := p.foreign
 	if l in ['svg', 'math'] {
 		p.foreign++
-	} else if foreign && l == 'foreignobject' {
+	} else if foreign && holds_html(node) {
 		p.foreign = 0 // its children are HTML again
 	}
 	if keep {
@@ -388,9 +420,26 @@ fn (mut p Parser) parse_children(mut parent ast.Node, open int) ! {
 			}
 			return
 		}
+		cpos := p.pos
 		child := p.parse_element()!
+		if child.is_else && !continues_if(parent.children) {
+			return error('@else at ${p.at(cpos)} must directly follow an element with @if or @else-if')
+		}
 		parent.children << child
 	}
+}
+
+// continues_if reports whether an @else / @else-if may come next: the previous
+// sibling, skipping whitespace and comments, is an @if or @else-if branch.
+fn continues_if(siblings []ast.Node) bool {
+	for i := siblings.len - 1; i >= 0; i-- {
+		s := siblings[i]
+		if s.kind == .comment || (s.kind == .text && is_blank(s.text)) {
+			continue
+		}
+		return s.kind in [.element, .component] && s.cond != none
+	}
+	return false
 }
 
 // read_text reads template text from pos up to `to` (or, when `to` < 0, up to

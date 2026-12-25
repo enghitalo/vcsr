@@ -105,7 +105,7 @@ pub fn plan(ct CompiledTemplate) !BindingPlan {
 				bp.bindings << Binding{
 					kind:     .cond
 					slot:     i
-					reads:    free_idents(s.cond_expr)
+					reads:    idents_of([s.cond_expr, ...s.elses.map(it.cond_expr)])
 					row_plan: plan(s.row)!
 				}
 			}
