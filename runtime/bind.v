@@ -397,9 +397,11 @@ fn patch_if(p voidptr) {
 		b.row.dispose()
 		// taking a row off the page can run a handler somewhere else (a focused
 		// node that is removed fires `blur` and `focusout`). If that disposed
-		// the view this block is in, the anchor is gone too; if it changed what
-		// the conditions read, the branch picked before it may not hold any more.
-		if b.gone {
+		// the view this block is in, the anchor is gone too; if it triggered
+		// effects older than this one (a condition above, say), they go first;
+		// if it changed what the conditions read, the branch picked before it may
+		// not hold any more.
+		if b.gone || vcsr.yield_to_older() {
 			return
 		}
 		branch = b.pick(b.ctx)

@@ -60,12 +60,13 @@ mut:
 	box      &ClosureBox = unsafe { nil } // set only by the closure-API conveniences
 	cleanups []Cleanup // detach records for the signals subscribed on the last run
 	disposed bool
-	reruns   int // runs in the current flush
+	loops    int // runs in the current flush that triggered itself or an older effect
 }
 
-// how many times one flush may run the same effect before it is stopped (an
-// effect that sets a signal it reads would never settle)
-const max_reruns = 100
+// max_loops is how many runs of one effect may trigger that effect again, or an
+// older one, before a flush stops running it. Effects that never settle always
+// go through such a run; an effect that only reads what they write does not.
+const max_loops = 1000
 
 // view_order is added to the order of the effects that patch the page, so they
 // run after the ones that only compute state.
@@ -317,19 +318,35 @@ fn flush() {
 	for vcsr_queue_head < vcsr_queue.len {
 		mut e := vcsr_queue[vcsr_queue_head]
 		vcsr_queue_head++
-		if e.reruns == max_reruns {
-			eprintln('vcsr: an effect ran ${max_reruns} times for one write and stops here (does it set a signal it reads?)')
+		if e.loops == max_loops {
+			eprintln('vcsr: an effect triggered itself ${max_loops} times for one write and stops here (does it set a signal it reads?)')
 			continue
 		}
-		e.reruns++
 		run_tracked(mut e)
+		// everything older had run, so what waits before `e` now, `e` triggered
+		if vcsr_queue_head < vcsr_queue.len && vcsr_queue[vcsr_queue_head].order <= e.order {
+			e.loops++
+		}
 	}
 	for mut e in vcsr_queue {
-		e.reruns = 0
+		e.loops = 0
 	}
 	vcsr_queue.clear()
 	vcsr_queue_head = 0
 	vcsr_flushing = false
+}
+
+// yield_to_older is for an effect that lets handlers run in the middle of its
+// work: when what they wrote triggered older effects, it queues the running effect
+// again, after them, and returns true. The caller then stops there: what it was
+// about to do may rest on state those effects correct, or on a condition above it.
+pub fn yield_to_older() bool {
+	e := vcsr_effect_stack.last()
+	if vcsr_queue_head < vcsr_queue.len && vcsr_queue[vcsr_queue_head].order < e.order {
+		queue_effect(e)
+		return true
+	}
+	return false
 }
 
 // run_tracked detaches `e` from its previous dependencies, then runs it as the

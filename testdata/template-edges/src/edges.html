@@ -86,4 +86,8 @@
   <div class="nested"><div @focusout="counted"><button @if="tags.len > 0" @click="tags.set([]string{})">clear</button></div><p @if="tags.len > 0">{{ tags[0] }} {{ count }}</p></div>
   <select class="deep" @bind="deep"><option value="en">EN</option><optgroup @if="edit" label="more"><option value="pt">PT</option></optgroup></select>
   <math class="ann"><semantics><mi>x</mi><annotation-xml encoding="text/html"><p @if="edit">html</p></annotation-xml></semantics></math>
+
+  <!-- the button that leaves empties the list the outer condition guards: the
+       outer @if takes its row away before the inner one builds its @else -->
+  <div class="outer"><section @if="jobs.len > 0"><div @focusout="jobs.set([]string{})"><button @if="busy" @click="busy.set(false)">go</button><b @else>{{ jobs[at] }}</b></div></section></div>
 </main>

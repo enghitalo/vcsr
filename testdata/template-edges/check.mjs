@@ -79,4 +79,7 @@ export default async (page, { ok }) => {
   await page.click('#app .nested button');
   ok(await page.evaluate(() => document.querySelector('#app .nested').innerHTML) === '<div><!----></div><!---->',
     'a write made while another runs its effects waits for the conditions to act');
+  await page.click('#app .outer button');
+  ok(await page.evaluate(() => document.querySelector('#app .outer').innerHTML) === '<!---->',
+    'an outer condition acts before the inner @if builds the row it guards');
 };

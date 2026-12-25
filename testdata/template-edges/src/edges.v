@@ -26,6 +26,9 @@ mut:
 	q     &Signal[string]   = signal('')
 	count &Signal[int]      = signal(0)
 	edit  &Signal[bool]     = signal(true)
+	jobs  &Signal[[]string] = signal(['j', 'k'])
+	at    &Signal[int]      = signal(1)
+	busy  &Signal[bool]     = signal(true)
 }
 
 fn (mut e Edges) toggle() {

@@ -4,6 +4,7 @@
 module main
 
 import os
+import vcsr
 
 const expected = (os.read_file(os.join_path(@DIR, '..', 'expected.html')) or { panic(err) }).trim_space()
 
@@ -95,4 +96,42 @@ fn test_a_write_made_during_another_one_waits_for_the_conditions() {
 	dom.dispatch('.nested button', 'click')
 	assert e.count.get() == 1
 	assert dom.html().contains('<div class="nested"><div><!----></div><!----></div>')
+}
+
+// the button leaves, its focusout empties the list, and the condition around
+// the block no longer holds: the block's own @else, jobs[at], is never built
+fn test_an_outer_condition_acts_before_the_inner_one_builds() {
+	mut e := Edges{}
+	dom := e.view()
+	dom.focus('.outer button')
+	dom.dispatch('.outer button', 'click')
+	assert dom.html().contains('<div class="outer"><!----></div>')
+	assert e.busy.subscriber_count() == 0
+}
+
+fn keep_at_in_range(ctx voidptr) {
+	mut e := unsafe { &Edges(ctx) }
+	if e.at.get() > 0 && e.at.get() >= e.jobs.get().len {
+		e.at.set(0)
+	}
+}
+
+fn drop_a_job(ctx voidptr) {
+	mut e := unsafe { &Edges(ctx) }
+	if !e.busy.get() && e.jobs.get().len == 0 {
+		e.jobs.set(['z'])
+	}
+}
+
+// the same, with effects that keep the state consistent: they run before the
+// block builds the row that reads it
+fn test_state_effects_run_before_a_branch_is_built() {
+	mut e := &Edges{}
+	dom := e.view()
+	vcsr.effect_ctx(keep_at_in_range, voidptr(e))
+	vcsr.effect_ctx(drop_a_job, voidptr(e))
+	dom.focus('.outer button')
+	dom.dispatch('.outer button', 'click')
+	assert e.at.get() == 0
+	assert dom.html().contains('<section><div><b>z</b><!----></div></section><!----></div>')
 }

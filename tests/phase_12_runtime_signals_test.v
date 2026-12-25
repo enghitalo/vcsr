@@ -10,7 +10,7 @@
 //   v -enable-globals test tests/phase_12_runtime_signals_test.v
 module main
 
-import vcsr { effect, effect_handle, effect_handle_ctx, signal, untrack_begin, untrack_end, view_effect_ctx }
+import vcsr { effect, effect_ctx, effect_handle, effect_handle_ctx, signal, untrack_begin, untrack_end, view_effect_ctx }
 
 fn test_get_set_update() {
 	mut s := signal(10)
@@ -277,8 +277,8 @@ fn test_effect_that_never_settles_is_stopped() {
 		stop: 1_000_000
 	}
 	effect_handle_ctx(sets_what_it_reads, voidptr(t))
-	assert t.log.len == 2 * 101 // the first run and 100 more, then it is stopped
-	assert t.n.peek() == 101
+	assert t.log.len == 2 * 1001 // the first run and 1000 more, then it is stopped
+	assert t.n.peek() == 1001
 }
 
 // --- the order effects run in ------------------------------------------------------
@@ -362,8 +362,70 @@ fn test_effects_that_trigger_each_other_are_stopped() {
 	}
 	effect_handle_ctx(pings, voidptr(o))
 	mut e := effect_handle_ctx(pongs, voidptr(o))
-	assert o.a.peek() > 100 && o.a.peek() < 1000
+	assert o.a.peek() > 1000 && o.a.peek() < 10_000
 	e.dispose()
 	o.a.set(1)
 	assert o.b.peek() == 2
+}
+
+@[heap]
+struct Cart {
+mut:
+	items &vcsr.Signal[[]string] = unsafe { nil }
+	n     &vcsr.Signal[int]      = unsafe { nil }
+	total int
+}
+
+fn cart_total(ctx voidptr) {
+	mut c := unsafe { &Cart(ctx) }
+	c.total = c.items.get().len * 10 + c.n.get()
+}
+
+// on an empty list this writes 0 again and again: it never settles
+fn cart_clamp(ctx voidptr) {
+	mut c := unsafe { &Cart(ctx) }
+	if c.n.get() >= c.items.get().len {
+		c.n.set(0)
+	}
+}
+
+fn cart_refill(ctx voidptr) {
+	mut c := unsafe { &Cart(ctx) }
+	if c.items.get().len == 0 {
+		c.items.set(['z'])
+	}
+}
+
+// only the effect that keeps triggering is stopped. One that reads what it
+// writes ran as often, and still gets its last run
+fn test_an_effect_beside_a_loop_is_not_stopped() {
+	mut c := &Cart{
+		items: signal(['a'])
+		n:     signal(0)
+	}
+	effect_ctx(cart_total, voidptr(c))
+	effect_ctx(cart_clamp, voidptr(c))
+	effect_ctx(cart_refill, voidptr(c))
+	assert c.total == 10
+	c.items.set([]string{})
+	assert c.items.peek() == ['z']
+	assert c.total == 10
+}
+
+fn counts_down(ctx voidptr) {
+	mut o := unsafe { &Order(ctx) }
+	if o.a.get() > 0 {
+		o.a.set(o.a.get() - 1)
+	}
+}
+
+// an effect that takes many runs to settle is not a loop
+fn test_an_effect_that_settles_after_many_runs_finishes() {
+	mut o := &Order{
+		a: signal(0)
+		b: signal(0)
+	}
+	effect_ctx(counts_down, voidptr(o))
+	o.a.set(150)
+	assert o.a.peek() == 0
 }
