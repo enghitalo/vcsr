@@ -262,7 +262,9 @@ fn test_a_handler_that_is_only_a_name() {
 	page_error('<ul><li @for="c in cells">{{ c }}</li></ul>', '{{ c }}: this is a signal, and what it holds is c.get()')
 	page_error('<p :title="own.ids"></p>', ':title="own.ids": this is a prop, and what it holds is own.ids.get()')
 	page_error('<main><button @click="count.get">x</button></main>', '@click="count.get": this only names a method, and runs nothing: write count.get(…)')
-	page_error('<main><Stars :max="3000000000" /></main>', '3000000000 is no int, which `max` of <Stars> takes')
+	for given in [':max="3000000000"', ':max="-3000000000"', ':points="3000000000"'] {
+		page_error('<main><Stars ${given} /></main>', '3000000000 is no ', 'of <Stars> takes')
+	}
 	page_error('<main><Stars @rated="rate" /></main>', '`rate` takes an argument: write what it gets, as in rate($event)')
 	page_error('<main><Stars @closed="gone" /></main>', '`gone` is an event of Page, which gone.emit() sends')
 	page_error('<main><b @click="told"></b></main>', '`told` is an event of Page, which told.emit($event) sends')
@@ -360,7 +362,7 @@ fn test_a_part_of_a_picture_or_of_a_formula_is_parsed_as_one() {
 	math := 'annotation annotation-xml maction menclose merror mfrac mi mmultiscripts mn mo mover
 		mpadded mphantom mprescripts mroot mrow ms mspace msqrt mstyle msub msubsup msup mtable mtd mtext
 		mtr munder munderover semantics'.fields()
-	html := 'svg math feed-item a title p footer fieldset main map mark menu meter section'.fields()
+	html := 'svg math feed-item fe-item a title p footer fieldset main map mark menu meter section'.fields()
 	for wrap, tags in {
 		'svg':  svg
 		'math': math
@@ -368,7 +370,7 @@ fn test_a_part_of_a_picture_or_of_a_formula_is_parsed_as_one() {
 	} {
 		for tag in tags {
 			src := page_src('<${tag} :id="title"></${tag}>')
-			assert src.contains("wrap:  '${wrap}'") == (wrap != ''), tag
+			assert src.contains(if wrap == '' { 'wrap:' } else { "wrap:  '${wrap}'" }) == (wrap != ''), tag
 		}
 	}
 }
@@ -627,7 +629,7 @@ fn test_the_command_knows_the_components_beside_a_file_and_refuses_a_circle() {
 	assert alone.exit_code == 0, alone.output
 	assert os.exec([vcsr_exe, 'gen', dir]).exit_code != 0
 	bad := os.exec([vcsr_exe, 'gen', os.join_path(dir, 'bee')])
-	assert bad.exit_code != 0 && bad.output.contains('bee: no @[vcsr.Component]'), bad.output
+	assert bad.exit_code != 0 && bad.output.count('bee: no @[vcsr.Component]') == 1, bad.output
 	os.write_file(os.join_path(dir, 'bee.v'), 'module main\nimport vcsr\n@[vcsr.Component]\nstruct Bee {}\n')!
 	os.write_file(os.join_path(dir, 'bee.html'), '<b>{{ nothing }}</b>')!
 	assert os.exec([vcsr_exe, 'gen', os.join_path(dir, 'ant')]).exit_code == 0
