@@ -57,8 +57,13 @@ fn test_the_mark_says_which_struct_is_the_component() {
 		'import vcsr { signal }\n#\n@[vcsr.Component; heap]',
 		'import vcsr\n#\n@[heap; vcsr.Component]',
 		'import vcsr\n#\n@[heap;\n\tvcsr.Component]',
+		'import vcsr\n#\n@[heap\n\tvcsr.Component]',
+		'import vcsr\n#\n@[vcsr.Component\n\theap]',
+		'import vcsr\n#\n@[heap vcsr.Component]',
 		'import vcsr\n#\n@[vcsr.Component, heap]',
 		'import vcsr\n#\n@[vcsr.Component()]',
+		'import vcsr\n#\n@[vcsr.Component (); heap]',
+		"import vcsr\n#\n@[deprecated: 'x'; vcsr.Component]",
 		'import vcsr\n#\n@[vcsr.Component]\n@[heap]',
 		'import vcsr as ui\n#\n@[ui.Component]',
 		'import vcsr as ui\n#\n@[vcsr.Component]',
@@ -80,7 +85,7 @@ fn test_the_mark_says_which_struct_is_the_component() {
 fn test_another_library_s_component_is_not_the_mark() {
 	for file in ['import ecs\n@[ecs.Component]', 'import ecs { Component }\n@[Component]',
 		'import vcsr as ui\nimport ecs as x\n@[x.Component]', "import vcsr\n@[table: 'vcsr.Component']",
-		'import vcsr.router { Component }\n@[Component]'] {
+		'import vcsr\n@[like: vcsr.Component]', 'import vcsr.router { Component }\n@[Component]'] {
 		v := file + '\nstruct Position { x int }\n@[vcsr.Component]\nstruct List { size int }'
 		assert component_name(v) == 'List', v
 	}
@@ -93,16 +98,32 @@ fn test_only_code_is_read_for_the_component() {
 		'struct Item { id int }\n// ${mark}\n${mark}\nstruct List { size int }',
 		'/*\n${mark}\n/* nested */\n${mark}\n//*/\nstruct Item { id int }\n${mark}\nstruct List { size int }',
 		"const help = '\n${mark}\n'\nstruct Item { id int }\n${mark}\nstruct List { size int }",
-		"const path = r'c:\\'\nstruct Item { id int }\n${mark}\nstruct List { size int }",
 		'${mark}\n// List is the struct that holds the items.\nstruct List { size int }',
 		'${mark} // the struct vcsr renders\npub struct List { size int }',
 	] {
 		assert component_name(v) == 'List', v
 	}
+	// what has a quote or a comment in it that is none: the comment after it is one
+	for line in ["const path = r'c:\\'", "const quote = `'`", 'const s = "it\'s"', "const s = 'it\\'s'",
+		"const s = 'a \${'b'}'", '#flag -DVERSION=\\"1.2', "#include <math.h> # It's C's",
+		'#flag -I/src/*', '#include "struct.h"'] {
+		assert component_name('${line}\n// ${mark}\nstruct Item { id int }\n${mark}\nstruct List { size int }') == 'List', line
+	}
 	// a file cut short is V's to report
 	for tail in ['fn (l List', "const s = 'open", 'const s = "\\', '/* open', '// end', '/'] {
 		assert component_name('${mark}\nstruct List { size int }\n${tail}') == 'List', tail
 	}
+	// so is a quote or an end of comment that is missing: what comes after is still read
+	for open in ["fn (l List) add() { l.set('new) }", '/* add', 'fn (l List) add() { l.s#[1..] }'] {
+		c := analyze(v: '${mark}\nstruct List {}\n${open} fn (l List) clear() {}', html: '<p>x</p>')!
+		assert c.has_method('clear'), open
+	}
+	// a raw string is no field, nor is a C one
+	lines := analyze(
+		v:    "${mark}\nstruct List {\n\tre string = 'a' +\n\t\tr'\\d+' + 'b'\n\tcs string = 'a' +\n\t\tc'x' + 'b'\n}"
+		html: '<p>{{ re }}</p>'
+	)!
+	assert lines.resolves_ref('cs') && !lines.resolves_ref('r') && !lines.resolves_ref('c')
 	// nor is what is commented out part of the struct
 	c := analyze(
 		v:    "${mark}\nstruct List {\n\tend string = '}' // a }\n\t// old int\n\tn int /* how\n\tmany */ size int\n}\n// fn (l List) gone() {}\nfn (l List) add() {}"

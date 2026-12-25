@@ -5,29 +5,40 @@ import vcsr.bind
 // How vcsr reads a logic file: only its code, never what a comment or a string
 // of it says, and only the struct that the file marks as the component.
 
-// code_only is a V source with its comments and strings blanked out, byte for
-// byte: what is found in it is code, and is at the same place in the source.
+// code_only is a V source with its comments, its strings and its C directives (`#flag`)
+// blanked out, byte for byte: what is found in it is code, and is at the same place in the
+// source. If a string or a comment never ends, there is no telling which is which, and the
+// source comes back as it is: V says where the quote is missing.
 fn code_only(src string) string {
 	mut code := src.bytes()
 	mut i := 0
 	for i < src.len {
-		start := i
+		mut start := i
+		next := if i + 1 < src.len { src[i + 1] } else { u8(0) }
 		if src[i] in [`'`, `"`, `\``] {
-			i = if is_raw(src, i) {
+			prefix := if i > 0 { src[i - 1] } else { u8(0) }
+			end := if prefix == `r` { // r'c:\' has no escapes
 				index_of(src, src[i..i + 1], i + 1) + 1
 			} else {
 				bind.string_end(src, i)
 			}
-		} else if src[i] == `/` && i + 1 < src.len && src[i + 1] == `/` {
+			if end < i + 2 || src[end - 1] != src[i] {
+				return src
+			}
+			if prefix in [`r`, `c`] {
+				start--
+			}
+			i = end
+		} else if src[i] == `/` && next == `*` {
+			i = comment_end(src, i) or { return src }
+		} else if (src[i] == `/` && next == `/`) || (src[i] == `#` && next != `[`) {
 			i = index_of(src, '\n', i)
-		} else if src[i] == `/` && i + 1 < src.len && src[i + 1] == `*` {
-			i = comment_end(src, i)
+			if i < 0 {
+				i = src.len
+			}
 		} else {
 			i++
 			continue
-		}
-		if i <= start {
-			i = src.len // it never ends
 		}
 		for k in start .. i {
 			if code[k] != `\n` {
@@ -38,15 +49,9 @@ fn code_only(src string) string {
 	return code.bytestr()
 }
 
-// is_raw reports whether the quote at `i` opens a raw string (`r'c:\'`), which has
-// no escapes.
-fn is_raw(src string, i int) bool {
-	return i > 0 && src[i - 1] == `r` && (i == 1 || !bind.is_ident_part(src[i - 2]))
-}
-
-// comment_end is the index just past the `/* … */` that starts at `i`. They nest,
-// but a `/*/` inside one closes it, as in V.
-fn comment_end(src string, i int) int {
+// comment_end is the index just past the `/* … */` that starts at `i`, or none if it never
+// ends. They nest, but a `/*/` inside one closes it, as in V.
+fn comment_end(src string, i int) ?int {
 	mut depth := 1
 	for k := i + 2; k + 1 < src.len; k++ {
 		if src[k] == `*` && src[k + 1] == `/` {
@@ -60,7 +65,7 @@ fn comment_end(src string, i int) int {
 			k++
 		}
 	}
-	return src.len
+	return none
 }
 
 // component_mark is where the attribute that marks the component's struct starts
@@ -74,14 +79,31 @@ fn component_mark(code string) int {
 		if end < 0 {
 			break
 		}
-		for attr in code[at + 2..end].replace(',', ';').split(';') {
-			if attr.trim_space().all_before('(') in names {
-				return at
-			}
+		if attributes(code[at + 2..end]).any(it in names) {
+			return at
 		}
 		at = index_of(code, '@[', end)
 	}
 	return 0
+}
+
+// attributes are the names in a `@[…]`. V takes them with a `;` or a `,` between them, or
+// just a space or a new line; what goes after a colon is a value.
+fn attributes(group string) []string {
+	mut names := []string{}
+	mut last := ''
+	for t in bind.tokens(group) {
+		if t.kind == .space {
+			continue
+		}
+		if t.kind == .member && names.len > 0 {
+			names[names.len - 1] += '.' + t.text
+		} else if t.kind == .ident && last != ':' {
+			names << t.text
+		}
+		last = t.text
+	}
+	return names
 }
 
 // mark_names are the names that the file's imports give the mark. Another
