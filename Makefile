@@ -19,14 +19,12 @@ VTEST_LOG   := .vtest.log
 
 .PHONY: build install update test examples screenshots browser-deps clean help fmt fmt-verify
 
-# V files tracked for formatting in cycle 1
-FMT_FILES := bench/parse_bench.v examples/spa/src/components/todos.v js_ffi.v router/router.v tests/phase_06_router_codesplit_test.v tests/phase_13_runtime_ffi_test.v tests/phase_14_runtime_engine_test.v wasm/wasm.v
+# every V file of the repository, and not what vcsr generates
+fmt: ## format every V file
+	git ls-files -z '*.v' | xargs -0 $(V) fmt -w
 
-fmt: ## format tracked V sources
-	$(V) fmt -w $(FMT_FILES)
-
-fmt-verify: ## verify tracked V sources are formatted
-	$(V) fmt -verify $(FMT_FILES)
+fmt-verify: ## fail if a V file is not formatted
+	git ls-files -z '*.v' | xargs -0 $(V) fmt -verify
 
 # examples that build to wasm: those with a browser entry in src/; testdata
 # fixtures built the same way are checked in Chrome too, without a screenshot
