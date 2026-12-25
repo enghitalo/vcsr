@@ -1,0 +1,57 @@
+name: Set up V
+description: >
+  Builds V at the commit in .v-version (or at `version`) and puts `v` on PATH. V's own
+  `make` starts from the newest vc snapshot, which may not compile an older V, so this
+  takes the snapshot of that commit. The build is cached.
+inputs:
+  version:
+    description: A commit, branch or tag of vlang/v. Empty reads .v-version.
+    default: ''
+  directory:
+    description: Where .v-version is.
+    default: .
+runs:
+  using: composite
+  steps:
+    - id: ver
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        FROM: ${{ inputs.directory }}
+      run: |
+        ref=${VERSION:-$(tr -d '[:space:]' < "$FROM/.v-version")}
+        sha=$(git ls-remote https://github.com/vlang/v "refs/heads/$ref" "refs/tags/$ref" | head -n 1 | cut -f 1)
+        echo "sha=${sha:-$ref}" >> "$GITHUB_OUTPUT"
+        echo "dir=$RUNNER_TOOL_CACHE/v-build" >> "$GITHUB_OUTPUT"
+    - id: cache
+      uses: actions/cache@v6
+      with:
+        path: ${{ steps.ver.outputs.dir }}
+        key: v-${{ steps.ver.outputs.sha }}-${{ runner.os }}-${{ runner.arch }}
+    - if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        SHA: ${{ steps.ver.outputs.sha }}
+        DIR: ${{ steps.ver.outputs.dir }}
+      run: |
+        set -eu
+        rm -rf "$DIR"
+        git clone --filter=blob:none --quiet https://github.com/vlang/v "$DIR"
+        git -C "$DIR" checkout --quiet "$SHA"
+        at=$(git -C "$DIR" log -1 --format=%cI)
+        git clone --filter=blob:none --quiet https://github.com/vlang/vc "$DIR/vc"
+        # the snapshot made from this commit, or the last one before it
+        vc=$(git -C "$DIR/vc" log -1 --format=%H --grep="$SHA")
+        [ -n "$vc" ] || vc=$(git -C "$DIR/vc" rev-list -1 --before="$at" HEAD)
+        echo "V $SHA ($at) from vc $vc"
+        git -C "$DIR/vc" checkout --quiet "$vc"
+        cd "$DIR"
+        make latest_tcc
+        make local=1
+        rm -rf vc .git
+    - shell: bash
+      env:
+        DIR: ${{ steps.ver.outputs.dir }}
+      run: |
+        echo "$DIR" >> "$GITHUB_PATH"
+        "$DIR/v" version

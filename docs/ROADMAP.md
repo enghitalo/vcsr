@@ -56,8 +56,9 @@ ships an example under `examples/` whose README shows a screenshot taken by
 
 ## Milestone 4 — quality
 
-- [ ] **11. CI** — GitHub Actions: `v fmt -verify`, `make test`, examples built with wasi-sdk,
-  browser checks in Chrome.
+- [x] **11. CI** — GitHub Actions: `v fmt -verify`, `make test`, examples built with wasi-sdk,
+  browser checks in Chrome. A pull request uses the V in `.v-version`; a daily run uses the
+  newest V and vanilla.
 - [ ] **12. Docs** — README quickstart; one status/feature matrix; merge the
   overlapping docs; document the real host ABI; remove stale claims.
 - [ ] **13. Size** — find where v3's ~205 KB counter goes; `-Oz` / `wasm-opt`

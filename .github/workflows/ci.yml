@@ -1,0 +1,75 @@
+# The whole check: formatting, the native tests, and every example built with wasi-sdk and
+# run in Chrome. A pull request uses the V in .v-version and the vanilla below, so it only
+# fails for what it changes. The daily run uses the newest of both: it fails on the day that
+# one of them breaks vcsr.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+    inputs:
+      newest:
+        description: Use the newest V and vanilla
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  NEWEST: ${{ github.event_name == 'schedule' || inputs.newest == true }}
+  VANILLA: eb59367
+  WASI_SDK_SHA256: b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4
+  V_C_ERROR_BUG_REPORT_DISABLED: 1
+
+jobs:
+  check:
+    name: format, tests, examples in Chrome
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      # V finds the modules of vcsr by the name of its folder
+      - uses: actions/checkout@v7
+        with:
+          path: modules/vcsr
+      - name: vanilla
+        run: |
+          git clone --quiet https://github.com/enghitalo/vanilla modules/enghitalo/vanilla
+          [ "$NEWEST" = true ] || git -C modules/enghitalo/vanilla checkout --quiet "$VANILLA"
+          git -C modules/enghitalo/vanilla log -1 --oneline
+          echo "VMODULES=$PWD/modules" >> "$GITHUB_ENV"
+      - uses: ./modules/vcsr/.github/actions/setup-v
+        with:
+          version: ${{ env.NEWEST == 'true' && 'master' || '' }}
+          directory: modules/vcsr
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: wasi-sdk 34
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/wasi-sdk.tar.gz" https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-x86_64-linux.tar.gz
+          echo "$WASI_SDK_SHA256  $RUNNER_TEMP/wasi-sdk.tar.gz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/wasi-sdk"
+          tar -xzf "$RUNNER_TEMP/wasi-sdk.tar.gz" -C "$RUNNER_TEMP/wasi-sdk" --strip-components 1
+          echo "WASI_SDK=$RUNNER_TEMP/wasi-sdk" >> "$GITHUB_ENV"
+
+      # the version of V decides what the format is, so the newest does not check it
+      - name: make fmt-verify
+        if: env.NEWEST != 'true'
+        working-directory: modules/vcsr
+        run: make fmt-verify
+      - name: make test
+        working-directory: modules/vcsr
+        run: make test
+      - name: make examples
+        if: ${{ !cancelled() }}
+        working-directory: modules/vcsr
+        run: google-chrome --version && make examples
