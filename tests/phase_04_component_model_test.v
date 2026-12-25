@@ -44,16 +44,72 @@ fn test_extracts_struct_and_fields() {
 	assert c.has_method('inc')
 }
 
+// component_name is the struct vcsr takes for the component of a logic file.
+fn component_name(v string) string {
+	c := analyze(v: v, html: '<p>x</p>') or { return err.msg() }
+	return c.name
+}
+
 fn test_the_mark_says_which_struct_is_the_component() {
-	// another struct of the file, or a comment that names the mark, is not it
-	for mark in ['@[vcsr.Component]', '@[Component]', '@[vcsr.Component; heap]',
-		'@[heap; vcsr.Component]', '@[component]'] {
-		c := analyze(
-			v:    'struct Item { id int }\n// @[vcsr.Component] marks the struct of a component\n${mark}\nstruct List { size int }'
-			html: '<p>{{ size }}</p>'
-		)!
-		assert c.name == 'List', mark
+	// every way V reads the mark, with the import that gives it that name
+	for file in [
+		'import vcsr\n#\n@[vcsr.Component]',
+		'import vcsr { signal }\n#\n@[vcsr.Component; heap]',
+		'import vcsr\n#\n@[heap; vcsr.Component]',
+		'import vcsr\n#\n@[heap;\n\tvcsr.Component]',
+		'import vcsr\n#\n@[vcsr.Component, heap]',
+		'import vcsr\n#\n@[vcsr.Component()]',
+		'import vcsr\n#\n@[vcsr.Component]\n@[heap]',
+		'import vcsr as ui\n#\n@[ui.Component]',
+		'import vcsr as ui\n#\n@[vcsr.Component]',
+		'import vcsr as ui { Component }\n#\n@[Component]',
+		'import someone.vcsr as ui\n#\n@[ui.Component]',
+		'import vcsr { Component, signal }\n#\n@[Component]',
+		'import vcsr {\n\tComponent\n\tsignal\n}\n#\n@[Component]',
+		'import vcsr\n#\n@[component]', // before V refused undeclared attributes
+	] {
+		v := file.replace('#', 'struct Item { id int }') + '\nstruct List { size int }'
+		assert component_name(v) == 'List', v
+		assert component_name(v.replace('\n', '\r\n')) == 'List', v
 	}
+	// on the line of something else
+	assert component_name('struct Item { id int } @[vcsr.Component] struct List { size int }') == 'List'
+	assert component_name('struct Item { id int }\n/* a list */ @[vcsr.Component]\nstruct List { size int }') == 'List'
+}
+
+fn test_another_library_s_component_is_not_the_mark() {
+	for file in ['import ecs\n@[ecs.Component]', 'import ecs { Component }\n@[Component]',
+		'import vcsr as ui\nimport ecs as x\n@[x.Component]', "import vcsr\n@[table: 'vcsr.Component']",
+		'import vcsr.router { Component }\n@[Component]'] {
+		v := file + '\nstruct Position { x int }\n@[vcsr.Component]\nstruct List { size int }'
+		assert component_name(v) == 'List', v
+	}
+}
+
+fn test_only_code_is_read_for_the_component() {
+	// a mark or a struct that a comment or a string mentions is neither
+	mark := '@[vcsr.Component]'
+	for v in [
+		'struct Item { id int }\n// ${mark}\n${mark}\nstruct List { size int }',
+		'/*\n${mark}\n/* nested */\n${mark}\n//*/\nstruct Item { id int }\n${mark}\nstruct List { size int }',
+		"const help = '\n${mark}\n'\nstruct Item { id int }\n${mark}\nstruct List { size int }",
+		"const path = r'c:\\'\nstruct Item { id int }\n${mark}\nstruct List { size int }",
+		'${mark}\n// List is the struct that holds the items.\nstruct List { size int }',
+		'${mark} // the struct vcsr renders\npub struct List { size int }',
+	] {
+		assert component_name(v) == 'List', v
+	}
+	// a file cut short is V's to report
+	for tail in ['fn (l List', "const s = 'open", 'const s = "\\', '/* open', '// end', '/'] {
+		assert component_name('${mark}\nstruct List { size int }\n${tail}') == 'List', tail
+	}
+	// nor is what is commented out part of the struct
+	c := analyze(
+		v:    "${mark}\nstruct List {\n\tend string = '}' // a }\n\t// old int\n\tn int /* how\n\tmany */ size int\n}\n// fn (l List) gone() {}\nfn (l List) add() {}"
+		html: '<p @click="add">{{ size }}</p>'
+	)!
+	assert c.resolves_ref('end') && !c.resolves_ref('old')
+	assert c.has_method('add') && !c.has_method('gone')
 }
 
 fn test_template_refs_resolve_against_struct() {
