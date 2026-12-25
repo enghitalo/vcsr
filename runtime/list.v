@@ -48,8 +48,9 @@ fn (k RowKey) hash() u64 {
 	return h ^ (h >> 29)
 }
 
-// ListRow is a row that is on the page.
-struct ListRow {
+// PlacedRow is a row that is on the page. (V 0.5.3 takes a type of the app for one of the
+// runtime's with the same name, so the names here are not those an app would use.)
+struct PlacedRow {
 	key RowKey
 	row voidptr // its &ForRow[T]
 mut:
@@ -62,9 +63,9 @@ struct ListBind {
 	ctx    voidptr
 	read   fn (ctx voidptr, list voidptr) = unsafe { nil }
 mut:
-	keys []RowKey  // the keys of the items being patched in; none without a :key
-	rows []ListRow // the rows on the page, in order
-	gone bool      // the view that holds this block was disposed
+	keys []RowKey    // the keys of the items being patched in; none without a :key
+	rows []PlacedRow // the rows on the page, in order
+	gone bool        // the view that holds this block was disposed
 }
 
 // bind_list_ctx renders a @for at anchor `i`. `read(ctx, list)` evaluates the
@@ -142,7 +143,7 @@ pub fn patch_list[T](list voidptr, items []T, build fn (row voidptr) View) {
 		}
 		return
 	}
-	mut rows := []ListRow{cap: items.len}
+	mut rows := []PlacedRow{cap: items.len}
 	for i, item in items {
 		if from[i] >= 0 {
 			mut row := unsafe { &ForRow[T](old[from[i]].row) }
@@ -164,7 +165,7 @@ pub fn patch_list[T](list voidptr, items []T, build fn (row voidptr) View) {
 		vcsr.untrack_begin()
 		view := build(voidptr(row))
 		vcsr.untrack_end()
-		rows << ListRow{
+		rows << PlacedRow{
 			key:  if b.keys.len > 0 { b.keys[i] } else { RowKey{} }
 			row:  voidptr(row)
 			view: view
@@ -302,8 +303,8 @@ fn (mut b ListBind) drop_rows(from []int) bool {
 		unsafe { kept.free() }
 		return true
 	}
-	mut stay := []ListRow{cap: n}
-	mut leave := []ListRow{cap: b.rows.len - n}
+	mut stay := []PlacedRow{cap: n}
+	mut leave := []PlacedRow{cap: b.rows.len - n}
 	for j, r in b.rows {
 		if kept[j] {
 			stay << r

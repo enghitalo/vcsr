@@ -16,11 +16,13 @@ struct Task {
 
 @[ui.Component]
 struct Lists {
-	days  [3]string = ['mon', 'tue', 'wed']! // a fixed array
-	sizes []Size    = [.big, .small]
-	names Names     = ['x', 'y'] // an alias
-	cells []Cell    = [Cell(7), 'seven']
-	grid  [][]f64   = [[1.5, 2.0], [0.25]]
+	days  [3]string          = ['mon', 'tue', 'wed']! // a fixed array
+	sizes []Size             = [.big, .small]
+	names Names              = ['x', 'y'] // an alias
+	cells []Cell             = [Cell(7), 'seven']
+	grid  [][]f64            = [[1.5, 2.0], [0.25]]
+	keys  &Signal[[]Key]     = signal([Key{8}])
+	rows  &Signal[[]ListRow] = signal([ListRow{9}])
 mut:
 	tasks &Signal[[]Task] = signal([
 		Task{1, 'one', ['a', 'b'], false},

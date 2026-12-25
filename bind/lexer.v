@@ -144,6 +144,16 @@ pub fn tokens(expr string) []Token {
 	return out
 }
 
+// code is `expr` with no comments in it, nor blanks around it: what the generated code takes,
+// where a `//` would hide what comes after.
+pub fn code(expr string) string {
+	mut out := ''
+	for t in tokens(expr) {
+		out += if t.kind == .space && t.text[0] == `/` { ' ' } else { t.text }
+	}
+	return out.trim_space()
+}
+
 fn lex_into(s string, from int, to int, mut out []Token) {
 	mut i := from
 	for i < to {

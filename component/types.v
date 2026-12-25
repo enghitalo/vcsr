@@ -180,7 +180,7 @@ fn element(typ string) string {
 // signal_value is the type a signal holds (`&Signal[[]Item]` → `[]Item`), or '' for any
 // other type. The file may call vcsr something else: `import vcsr as ui`, `&ui.Signal[int]`.
 fn signal_value(typ string) string {
-	t := typ.trim_left('&')
+	t := typ.trim_left('& ')
 	open := t.index_u8(`[`)
 	if open < 0 || t[..open].all_after('.') != 'Signal' || t[..open].contains_any('? ') {
 		return '' // also for `?&vcsr.Signal[int]` and `fn () &vcsr.Signal[int]`

@@ -165,7 +165,7 @@ fn test_lexer_is_lossless() {
 
 fn test_comments_are_space() {
 	for e in ['n /* ( */ + m', "/* it's */ n + m // the end (", 'n // so many :)\n + m',
-		'n /* a /* b */ c */ + m', 'n /* /*/ + m'] {
+		'n /* a /* b */ c */ + m', 'n /* /*/ + m', 'n /*/ x */ + m'] {
 		toks := bind.tokens(e)
 		assert toks.map(it.text).join('') == e
 		assert toks.filter(it.kind != .space).map(it.text) == ['n', '+', 'm'], e

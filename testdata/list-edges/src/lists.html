@@ -9,7 +9,7 @@
 
   <!-- items of types only V knows: an enum, a sum type, arrays, structs of another
        module with lists inside, down to three loops -->
-  <p class="types"><i @for="s in sizes" :key="s">{{ s }}</i><i @for="c in cells">{{ c }}</i><i @for="line in grid"><u @for="f in line">{{ f }}</u></i></p>
+  <p class="types"><i @for="s in sizes" :key="s">{{ s }}</i><i @for="c in cells">{{ c }}</i><i @for="line in grid"><u @for="f in line">{{ f }}</u></i><i @for="k in keys" :key="k.id">{{ k.id }}</i><i @for="r in rows">{{ r.id }}</i></p>
   <div class="posts"><article @for="(i, post) in posts" :key="post.id"><h3 :lang="post.attrs['lang']">{{ i + 1 }}. {{ post.title }} in {{ title }}, {{ post.attrs['lang'] }}</h3><p @for="(j, c) in post.comments" :key="c.by">{{ c.by }}<b @for="k in c.likes" @click="say('${post.title}/${c.by}/${k} ${i}${j}')">{{ post.id }}{{ c.by }}{{ k }}{{ i }}{{ j }}</b></p><i @for="tag in post.tags">{{ tag }}</i></article></div>
 
   <!-- names: ones the generated code would use itself, a member's, one loop's inside

@@ -307,10 +307,23 @@ fn test_codegen_qualifies_inside_string_interpolation_and_skips_keywords() {
 fn test_comments_stay_out_of_the_generated_code() {
 	src := greet_src('<p @click="name.set(label()) // again">{{ n /* how many :( */ + 1 }} {{ name // whose }}</p>')
 	assert src.contains('runtime.to_str(g.n.get()   + 1)')
-	assert src.contains('runtime.to_str(g.name.get()  )') // a `//` would take the `)`
+	assert src.contains('runtime.to_str(g.name.get())') // a `//` would take the `)`
 	assert src.contains('g.name.set(g.label())')
 	assert !src.contains('again') && !src.contains('many') && !src.contains('whose')
 	shop_error('<p>{{ /* later */ }}</p>', '`/* later */` is only a comment')
+}
+
+// a handler that is only a name is a method to call, and a @bind is a signal: also with a
+// comment beside them
+fn test_a_comment_beside_a_name_changes_nothing() {
+	for handler in ['label', 'label /* ten times */', 'label // ten times', '/*/ x */ label'] {
+		assert greet_src('<p @click="${handler}"></p>').contains('\tg.label()\n'), handler
+	}
+	for target in ['name', 'name // who', '/* who */ name'] {
+		src := greet_src('<input @bind="${target}">')
+		assert src.contains('runtime.to_str(g.name.get())') && src.contains('g.name.set(v)'), target
+	}
+	shop_error('<p><b @for="x in items" @click="x /* it */"></b></p>', '`x` is a variable of a @for, and not a handler')
 }
 
 fn test_codegen_escapes_dollar_in_literal_text() {
@@ -659,6 +672,8 @@ import vcsr
 struct Probe {
 mut:
 	one   &vcsr.Signal[int] = vcsr.signal(1)
+	two   & vcsr.Signal[int] = vcsr.signal(2)
+	three &/* c */vcsr.Signal[int] = vcsr.signal(3)
 	maybe ?&vcsr.Signal[int]
 	give  fn () &vcsr.Signal[int] = unsafe { nil }
 	all   []&vcsr.Signal[int]
@@ -667,7 +682,9 @@ mut:
 '
 		html: '<p>{{ one }}</p>'
 	)!
-	assert c.signal_field('one')!.typ == 'int'
+	for name in ['one', 'two', 'three'] {
+		assert c.signal_field(name)!.typ == 'int', name
+	}
 	for name in ['maybe', 'give', 'all', 'by'] {
 		assert c.signal_field(name) == none, name
 	}

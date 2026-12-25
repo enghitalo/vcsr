@@ -12,9 +12,17 @@ type Names = []string
 
 type Cell = int | string
 
-// Row is only here, and nothing uses it: when the runtime had a type of that name, V took
-// this one for it in `tag in post.tags`, which showed something else than the tags
+// Row, Key and ListRow are names that the runtime had for types of its own: V 0.5.3 took one
+// for the other then, so the page showed something else, or did not compile.
 struct Row {
+	id int
+}
+
+struct Key {
+	id int
+}
+
+struct ListRow {
 	id int
 }
 

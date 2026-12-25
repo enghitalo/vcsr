@@ -207,8 +207,9 @@ fn (c &Component) check_node(node ast.Node, locals []string) ! {
 		}
 		.element {
 			for ev in node.events {
-				if ev.handler_expr in scope {
-					return c.wrong(node.pos, '`${ev.handler_expr}` is a variable of a @for, and not a handler')
+				handler := bind.code(ev.handler_expr)
+				if handler in scope {
+					return c.wrong(node.pos, '`${handler}` is a variable of a @for, and not a handler')
 				}
 				c.check_expr(node, ev.handler_expr, scope, true)!
 			}
@@ -394,16 +395,17 @@ fn (c &Component) emit_slot_helper(mut b strings.Builder, id string, i int, s sl
 			c.emit_fn(mut b, sc, '${slot}_get', '(ctxp voidptr) string', c.string_value(c.qualify(s.expr, true, sc), sc))
 		}
 		.event {
-			call := if is_bare_ident(s.handler) && c.has_method(s.handler) {
-				'${sc.recv}.${s.handler}()'
+			handler := bind.code(s.handler)
+			call := if is_bare_ident(handler) && c.has_method(handler) {
+				'${sc.recv}.${handler}()'
 			} else {
-				c.qualify(s.handler, false, sc)
+				c.qualify(handler, false, sc)
 			}
 			c.emit_fn(mut b, sc, '${slot}_evt', '(ctxp voidptr)', call)
 		}
 		.bind {
 			// the target is a signal: one of the component's, or an item's
-			target := s.target_expr.trim_space()
+			target := bind.code(s.target_expr)
 			v := sc.name('v')
 			c.emit_fn(mut b, sc, '${slot}_get', '(ctxp voidptr) string', c.string_value(c.qualify(target + '.get', false, sc) + '()', sc))
 			c.emit_fn(mut b, sc, '${slot}_set', '(ctxp voidptr, ${v} string)', c.qualify(target + '.set', false, sc) + '(${v})')
@@ -617,7 +619,7 @@ fn (c &Component) piece(value string, sc Scope, mut lines []string) string {
 // syntax (see bind.soft_keyword_is_syntax).
 fn (c &Component) qualify(expr string, value_ctx bool, sc Scope) string {
 	recv := sc.recv
-	toks := bind.tokens(expr)
+	toks := bind.tokens(bind.code(expr))
 	mut out := strings.new_builder(expr.len + 16)
 	mut interp := 0 // depth of the `${…}` we are in
 	for i, t in toks {
@@ -628,8 +630,7 @@ fn (c &Component) qualify(expr string, value_ctx bool, sc Scope) string {
 			|| (t.kind == .keyword && t.text !in ['true', 'false', 'none'] && c.resolves_ref(t.text)
 				&& !(bind.is_soft_keyword(t.text) && bind.soft_keyword_is_syntax(toks, i)))
 		if !is_ref {
-			// no comments: a `//` one would hide the code that vcsr writes after it
-			out.write_string(if t.kind == .space && t.text[0] == `/` { ' ' } else { t.text })
+			out.write_string(t.text)
 			continue
 		}
 		name := t.text
