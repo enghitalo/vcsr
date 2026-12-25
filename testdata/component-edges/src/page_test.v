@@ -40,7 +40,7 @@ fn test_the_components_leave_nothing_behind() {
 	page.said.set('')
 	dom.dispose()
 	// whoever holds a component goes first, then those it holds
-	assert page.said.peek() == ' -a -b -x -x* -y -y* -x -midx'
+	assert page.said.peek() == ' -a #1 -b -x -x* -y -y* -x -midx'
 	assert runtime.live_handles() == handles && runtime.live_listeners() == before
 	assert page.title.subscriber_count() == 0 && page.n.subscriber_count() == 0
 	assert page.tracks.subscriber_count() == 0 && page.own.n.subscriber_count() == 0

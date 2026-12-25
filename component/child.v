@@ -135,6 +135,9 @@ fn (c &Component) check_given(node ast.Node, p ast.Prop, f Field, child Logic, s
 		}
 		return
 	}
+	if kind == .signal {
+		return c.wrong(node.pos, '`${said}` is a signal, and `${f.name}` of <${child.name}> takes what it holds: ${said}.get()')
+	}
 	has, want := family(c.types.real(typ)), family(child.types.real(takes))
 	if has != '' && want != '' && has != want {
 		return c.wrong(node.pos, '`${said}` has type ${typ}, and `${f.name}` of <${child.name}> has type ${takes}')
@@ -269,11 +272,23 @@ fn alias_of(mod string) string {
 	return 'mod_' + mod.replace('.', '_')
 }
 
+// props_asked_last are the props that an on_destroy() may ask for, its own or that of a
+// component in this one: they are what they were before it leaves (see vcsr.Prop.get).
+fn (c &Component) props_asked_last() []Field {
+	if !c.has_method('on_destroy') && c.children.len == 0 {
+		return []
+	}
+	return c.fields.filter(it.kind == .prop)
+}
+
 // imports lists what the generated file imports: the runtime, and for what the children
 // are given, the module of props and events and those of their types.
 fn (c &Component) imports() []string {
 	mut mods := []string{}
 	c.modules_of(c.tmpl, mut mods)
+	if c.props_asked_last().len > 0 {
+		mods << 'vcsr'
+	}
 	mut out := ['vcsr.runtime']
 	if c.source != '' {
 		out << 'vcsr.router'

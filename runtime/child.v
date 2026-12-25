@@ -52,8 +52,7 @@ pub struct Hooks {
 pub:
 	on_mount   fn (ctx voidptr) = unsafe { nil }
 	on_destroy fn (ctx voidptr) = unsafe { nil }
-	// makes the props stay as they are, before any on_destroy() (see vcsr.Prop.remember)
-	stay fn (ctx voidptr) = unsafe { nil }
+	life       &vcsr.Life       = unsafe { nil } // for its props to know that it leaves
 }
 
 // Hooked is the hooks of a component, and the component. A view has those of each one it
@@ -108,8 +107,9 @@ fn (mut o Owned) leave() {
 	vcsr.untrack_begin()
 	for i := o.hooks.len - 1; i >= 0; i-- {
 		h := o.hooks[i]
-		if h.stay != unsafe { nil } {
-			h.stay(h.ctx)
+		if h.life != unsafe { nil } {
+			mut life := unsafe { h.life }
+			life.leaves = true
 		}
 		if h.mounted && h.on_destroy != unsafe { nil } {
 			h.on_destroy(h.ctx)

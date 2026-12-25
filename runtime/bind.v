@@ -101,6 +101,7 @@ fn (mut o Owned) drop(root NodeRef, detach bool) {
 		return
 	}
 	o.gone = true
+	vcsr.change_begin()
 	o.stop_effects()
 	o.leave()
 	for b in o.blocks {
@@ -119,6 +120,7 @@ fn (mut o Owned) drop(root NodeRef, detach bool) {
 	o.blocks = []
 	o.listeners = []
 	o.slots = []
+	vcsr.change_end()
 }
 
 fn (mut o Owned) stop_effects() {

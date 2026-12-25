@@ -168,7 +168,7 @@ parent and as a component.
 | its layout, which the browser does | 55 ms | 55 ms | |
 | make a page with 30 of them | 0.3 ms | 0.45 ms | 3 to 5 µs |
 | a write that the 30 follow | 0.1 ms | 0.1 ms | nothing |
-| wasm memory for each | 820 B | 1,150 B | 330 B |
+| wasm memory for each | | | 330 B |
 
 A page would need some 200 components that are used once to be ready a millisecond
 earlier. The price would be their markup and code again in each place, and a second way to
@@ -199,10 +199,9 @@ again and loses the focus, the selection and what is typed.
 
 - The components in a component are mounted before it, and leave after it.
 - Its elements are still on the page in `on_destroy()`, but no longer follow its signals.
-  Its props, and those of the components around it that leave with it, have the value they
-  had when they were last read: the expression may be about something that is gone, like the
-  `items[0]` of a list that is empty now. So read in `on_mount()` what only `on_destroy()`
-  needs: a prop that nobody has read by then is computed then.
+  Its props, and those of the components around it that leave with it, have the value from
+  before the change that takes it away: the expression may be about something that is gone,
+  like the `items[0]` of a list that is empty now.
 - An effect that `on_mount()` makes (`vcsr.effect_ctx`) goes away with the component, and
   like the page itself runs after the `@if` around it. One made anywhere else, in a handler
   for one, is yours to dispose (`vcsr.effect_handle_ctx`).

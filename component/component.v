@@ -290,20 +290,20 @@ pub fn (c &Component) codegen() !Generated {
 		}
 		c.emit_fn(mut b, sc, '${lower}_${hook}', '(ctxp voidptr)', '${recv}.${hook}()')
 	}
-	// an on_destroy(), also that of a component in this one, finds the props as they were
-	// last (see vcsr.Prop.remember)
-	asked := 'on_destroy' in hooks || c.children.len > 0
-	props := if asked { c.fields.filter(it.kind == .prop) } else { []Field{} }
+	props := c.props_asked_last()
+	life := sc.name('life')
 	if props.len > 0 {
-		given << 'stay: ${lower}_stay'
-		c.emit_fn(mut b, sc, '${lower}_stay', '(ctxp voidptr)', props.map('${recv}.${it.in_v}.stay()').join('\n\t'))
+		given << 'life: ${life}'
 	}
 
 	// view(): clone the template once, wire each slot to the reactive runtime via
 	// the closure-free bind_*_ctx API, passing the receiver as the ctx pointer.
 	b.write_string('pub fn (mut ${recv} ${c.name}) view() runtime.View {\n')
+	if props.len > 0 {
+		b.write_string('\t${life} := &vcsr.Life{}\n')
+	}
 	for p in props {
-		b.write_string('\t${recv}.${p.in_v}.remember()\n')
+		b.write_string('\t${recv}.${p.in_v}.lives(${life})\n')
 	}
 	if c.tmpl.is_child() {
 		b.write_string('\tmut ins := ${lower}_root_view(voidptr(&${recv})).instance()\n')
