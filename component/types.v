@@ -8,7 +8,7 @@
 // leaves the type to V (see Loop.free).
 module component
 
-import vcsr.bind
+import vcsr.lexer
 
 // Source is a @for source in the generated code.
 struct Source {
@@ -19,7 +19,7 @@ struct Source {
 
 // source_of resolves the @for source `expr` of a template in scope `sc`.
 fn (c &Component) source_of(expr string, sc Scope) !Source {
-	toks := bind.tokens(expr)
+	toks := lexer.tokens(expr)
 	bare := toks.filter(it.kind != .space)
 	written := expr.trim_space()
 	k := range_at(toks)
@@ -38,7 +38,7 @@ fn (c &Component) source_of(expr string, sc Scope) !Source {
 		return error('`${written}` is a ${kind}, and the rows of a @for come from what it holds: ${written}.get()')
 	}
 	real := c.types.real(typ)
-	if real.starts_with('map[') || bind.is_soft_keyword(real) {
+	if real.starts_with('map[') || lexer.is_soft_keyword(real) {
 		return error('`${written}` has type ${typ}, and the rows of a @for come from an array, or from a range like 0..n')
 	}
 	item := element(typ)
@@ -53,7 +53,7 @@ fn (c &Component) source_of(expr string, sc Scope) !Source {
 }
 
 // is_slice reports whether an expression is a part of an array: `items[1..]`.
-fn is_slice(toks []bind.Token) bool {
+fn is_slice(toks []lexer.Token) bool {
 	for k in 1 .. toks.len {
 		if toks[k].text == '[' && after_call(toks, k) == toks.len {
 			return range_at(toks[k + 1..]) >= 0
@@ -65,11 +65,11 @@ fn is_slice(toks []bind.Token) bool {
 // is_own reports whether `typ` is a plain name, or arrays, maps and pointers of one, and
 // that name is not one of another module, which the generated file would have to import.
 fn is_own(typ string) bool {
-	return bind.tokens(typ).all(it.kind != .punct || it.text in ['[', ']', '&'])
+	return lexer.tokens(typ).all(it.kind != .punct || it.text in ['[', ']', '&'])
 }
 
 // range_at is where the `..` of a range (`0..n`) is, or -1 for any other expression.
-fn range_at(toks []bind.Token) int {
+fn range_at(toks []lexer.Token) int {
 	mut depth := 0
 	for k in 0 .. toks.len {
 		if toks[k].kind != .punct {
@@ -89,7 +89,7 @@ fn range_at(toks []bind.Token) int {
 // type_of is the type of an expression that is a name and what follows it: members,
 // calls, slices (`post.tags`, `open()`, `items.filter(!it.done)`, `rows[1..]`), or
 // '' for any other.
-fn (c &Component) type_of(toks []bind.Token, sc Scope) string {
+fn (c &Component) type_of(toks []lexer.Token, sc Scope) string {
 	if toks.len == 0 {
 		return ''
 	}
@@ -109,13 +109,13 @@ fn (c &Component) type_of(toks []bind.Token, sc Scope) string {
 		}
 	} else if c.has_method(name) {
 		typ = c.types.returns['${c.name}.${name}']
-		if bind.next_is_call(toks, 0) {
+		if lexer.next_is_call(toks, 0) {
 			k = after_call(toks, 1)
 		}
 	}
 	for k < toks.len && typ != '' {
 		if toks[k].text == '.' && k + 1 < toks.len {
-			called := bind.next_is_call(toks, k + 1)
+			called := lexer.next_is_call(toks, k + 1)
 			typ = c.member_type(typ.trim_left('&'), toks[k + 1].text, called)
 			k = if called { after_call(toks, k + 2) } else { k + 2 }
 		} else if toks[k].text == '[' {
@@ -153,7 +153,7 @@ fn (c &Component) member_type(typ string, name string, called bool) string {
 }
 
 // after_call is the index past the bracket that closes the one at toks[at].
-fn after_call(toks []bind.Token, at int) int {
+fn after_call(toks []lexer.Token, at int) int {
 	mut depth := 0
 	for k in at .. toks.len {
 		if toks[k].kind != .punct {

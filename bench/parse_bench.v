@@ -1,4 +1,4 @@
-// Micro-benchmark for the vcsr front end (phases 01-03: parse -> slots -> bind).
+// Micro-benchmark for the vcsr front end (phases 01 and 02: parse -> slots).
 //
 // Purpose: decide, with data, whether a zero-copy `Slice {start, len}`
 // representation (vanilla-style) is worth adopting over the current
@@ -16,10 +16,9 @@ import time
 import strings
 import vcsr.parser
 import vcsr.slots
-import vcsr.bind
 
 // Boehm GC (V's default): cumulative bytes allocated since program start.
-fn C.GC_get_total_bytes() usize
+fn C.GC_get_total_bytes() u64
 
 // A realistic component: a handful of elements, events, a bind, an attr, a list
 // and a conditional. ~200 bytes, like a real `.html` file.
@@ -46,7 +45,7 @@ fn gen_large(rows int) string {
 }
 
 fn stages(label string, t string, passes int) {
-	mut p_ns, mut s_ns, mut b_ns, mut acc := i64(0), i64(0), i64(0), 0
+	mut p_ns, mut s_ns, mut acc := i64(0), i64(0), 0
 	for _ in 0 .. passes {
 		mut sw := time.new_stopwatch()
 		tree := parser.parse_template(t) or { panic(err) }
@@ -54,14 +53,11 @@ fn stages(label string, t string, passes int) {
 		sw = time.new_stopwatch()
 		ct := slots.compile(tree) or { panic(err) }
 		s_ns += sw.elapsed().nanoseconds()
-		sw = time.new_stopwatch()
-		bp := bind.plan(ct) or { panic(err) }
-		b_ns += sw.elapsed().nanoseconds()
-		acc += ct.slots.len + bp.bindings.len
+		acc += ct.slots.len
 	}
 	pp := f64(passes)
 	println('${label} (${t.len} B, ${passes} passes):')
-	println('  parse ${f64(p_ns) / pp / 1000.0:7.2} us   slots ${f64(s_ns) / pp / 1000.0:7.2} us   bind ${f64(b_ns) / pp / 1000.0:7.2} us   total ${f64(p_ns + s_ns + b_ns) / pp / 1000.0:7.2} us   (sink ${acc})')
+	println('  parse ${f64(p_ns) / pp / 1000.0:7.2} us   slots ${f64(s_ns) / pp / 1000.0:7.2} us   total ${f64(p_ns + s_ns) / pp / 1000.0:7.2} us   (sink ${acc})')
 }
 
 fn main() {
@@ -74,15 +70,14 @@ fn main() {
 	// full-pipeline allocation amplification on the large template
 	passes := 1000
 	parser.parse_template(large) or { panic(err) } // warm up
-	b0 := u64(C.GC_get_total_bytes())
+	b0 := C.GC_get_total_bytes()
 	mut acc := 0
 	for _ in 0 .. passes {
 		tree := parser.parse_template(large) or { panic(err) }
 		ct := slots.compile(tree) or { panic(err) }
-		bp := bind.plan(ct) or { panic(err) }
-		acc += ct.slots.len + bp.bindings.len
+		acc += ct.slots.len
 	}
-	alloc := u64(C.GC_get_total_bytes()) - b0
+	alloc := C.GC_get_total_bytes() - b0
 	amp := f64(alloc) / (f64(large.len) * f64(passes))
 	println('large: alloc ${f64(alloc) / f64(passes) / 1024.0:.0} KB/pass, amplification ${amp:.0}x (allocated/input)  (sink ${acc})')
 }

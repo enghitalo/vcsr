@@ -16,17 +16,10 @@ import strings
 import vcsr.ast
 import vcsr.parser
 import vcsr.slots
-import vcsr.bind
+import vcsr.lexer
 import vcsr.css
 
 // --- public IR --------------------------------------------------------------
-
-// A signal field, as returned by `Component.signal_field`.
-pub struct SignalField {
-pub:
-	name string
-	typ  string
-}
 
 // Component is the analyzed file triplet: the struct's shape plus the compiled
 // template and scoped styles, ready for codegen.
@@ -38,7 +31,6 @@ pub struct Component {
 pub:
 	children  []string // PascalCase child-component tags used in the template
 	tmpl      slots.CompiledTemplate
-	bplan     bind.BindingPlan
 	style_src string // the scoped CSS (css.scope): style(), and injected by Template.instance()
 }
 
@@ -93,7 +85,6 @@ pub fn analyze(input AnalyzeInput) !Component {
 		}
 	}
 	tmpl := slots.compile(tree, scope_attr: if has_css { css.scope_attr(name) } else { '' })!
-	bplan := bind.plan(tmpl)!
 
 	mut known := input.components.clone()
 	known[name] = logic
@@ -103,7 +94,6 @@ pub fn analyze(input AnalyzeInput) !Component {
 		tree:      tree
 		children:  children
 		tmpl:      tmpl
-		bplan:     bplan
 		style_src: style
 	}
 	comp.check_node(tree.root, comp.scope_of([]))!
@@ -111,19 +101,6 @@ pub fn analyze(input AnalyzeInput) !Component {
 }
 
 // --- struct queries ---------------------------------------------------------
-
-// signal_field returns the named signal field, or an error if absent.
-pub fn (c &Component) signal_field(name string) !SignalField {
-	if f := c.field(name) {
-		if f.kind == .signal {
-			return SignalField{
-				name: f.name
-				typ:  f.typ
-			}
-		}
-	}
-	return error('no signal field "${name}" in component ${c.name}')
-}
 
 // has_method reports whether the struct defines a method named `name`.
 pub fn (c &Component) has_method(name string) bool {
@@ -152,11 +129,6 @@ pub fn (c &Component) resolves_ref(name string) bool {
 	return c.is_field(name) || c.has_method(name)
 }
 
-// resolves_handler reports whether an event handler names a method.
-pub fn (c &Component) resolves_handler(name string) bool {
-	return c.has_method(name)
-}
-
 // --- reference resolution (the type-check) ----------------------------------
 
 // check_node walks the AST validating that every reactive expression resolves
@@ -172,7 +144,7 @@ fn (c &Component) check_node(node ast.Node, outer Scope) ! {
 	if e := node.each {
 		c.check_expr(node, e.source_expr, outer, false)! // source resolves in outer scope
 		for v in [e.index_name, e.item_name].filter(it != '') {
-			if !bind.can_be_variable(v) || v in ['runtime', 'vcsr', 'ctxp', c.mod] {
+			if !lexer.can_be_variable(v) || v in ['runtime', 'vcsr', 'ctxp', c.mod] {
 				return c.wrong(node.pos, '@for over `${e.source_expr}`: the generated code cannot have a variable called `${v}`')
 			}
 		}
@@ -220,18 +192,18 @@ fn (c &Component) check_node(node ast.Node, outer Scope) ! {
 }
 
 fn (c &Component) check_expr(node ast.Node, expr string, scope Scope, is_handler bool) ! {
-	toks := bind.tokens(expr)
-	if !bind.brackets_match(toks) {
+	toks := lexer.tokens(expr)
+	if !lexer.brackets_match(toks) {
 		return c.wrong(node.pos, '`${expr.trim_space()}` has a bracket without its pair')
 	}
 	if toks.len > 0 && toks.all(it.kind == .space) {
 		return c.wrong(node.pos, '`${expr.trim_space()}` is only a comment')
 	}
-	for id in bind.free_idents(expr) {
-		if scope.loop_of(id) != none || c.resolves_ref(id) || (id == bind.event_name && is_handler) {
+	for id in lexer.free_idents(expr) {
+		if scope.loop_of(id) != none || c.resolves_ref(id) || (id == lexer.event_name && is_handler) {
 			continue
 		}
-		what := if id == bind.event_name {
+		what := if id == lexer.event_name {
 			'only the handler of an event has an ${id}'
 		} else if is_handler {
 			'unknown handler "${id}"'
@@ -430,7 +402,7 @@ fn (c &Component) emit_fn(mut b strings.Builder, sc Scope, name string, sig stri
 // looked through for those of the template.
 fn (c &Component) emit_fn_that_reads(mut b strings.Builder, sc Scope, name string, sig string, body string, reads string) {
 	locals := c.locals(sc, reads, 0)
-	uses_ctxp := locals.len > 0 || bind.tokens(body).any(it.kind == .ident && it.text == 'ctxp')
+	uses_ctxp := locals.len > 0 || lexer.tokens(body).any(it.kind == .ident && it.text == 'ctxp')
 	params := if uses_ctxp { sig } else { sig.replace('ctxp voidptr', '_ voidptr') }
 	b.write_string('fn ${name}${sc.params()}${params} {\n')
 	for l in locals {
@@ -464,7 +436,7 @@ fn (c &Component) emit_slot_helper(mut b strings.Builder, id string, i int, s sl
 		}
 		.bind {
 			// the target is a signal: one of the component's, or an item's
-			target := bind.code(s.target_expr)
+			target := lexer.code(s.target_expr)
 			v := sc.name('v')
 			c.emit_give(mut b, sc, slot, c.qualify(target + '.get', false, sc) + '()')
 			// a field gives text: the signal's own type says what that text is
@@ -489,8 +461,8 @@ fn (c &Component) emit_give(mut b strings.Builder, sc Scope, slot string, value 
 // handler is the statement that runs the handler `expr` of an event: a method alone is
 // called.
 fn (c &Component) handler(expr string, sc Scope) string {
-	code := bind.code(expr)
-	return if is_bare_ident(code) && c.has_method(code) {
+	code := lexer.code(expr)
+	return if code.is_identifier() && c.has_method(code) {
 		'${sc.recv}.${code}()'
 	} else {
 		c.qualify(code, false, sc)
@@ -498,7 +470,7 @@ fn (c &Component) handler(expr string, sc Scope) string {
 }
 
 fn asks_event(handler string) bool {
-	return bind.event_name in bind.free_idents(handler)
+	return lexer.event_name in lexer.free_idents(handler)
 }
 
 // Branch is one branch of an @if chain: its condition ('' for @else), its row,
@@ -607,7 +579,7 @@ fn (c &Component) emit_list(mut b strings.Builder, id string, i int, s slots.Slo
 	mut body := []string{}
 	if s.key_expr != '' {
 		key := c.qualify(s.key_expr, true, inner)
-		names := bind.tokens(key).filter(it.kind == .ident).map(it.text)
+		names := lexer.tokens(key).filter(it.kind == .ident).map(it.text)
 		n := if s.index_name == '' { inner.name('n') } else { s.index_name }
 		// not `for n in 0 .. x`, which V refuses in a module that has a constant `n`
 		body << 'for ${n} := 0; ${n} < ${items}.len; ${n}++ {'
@@ -686,24 +658,24 @@ fn (c &Component) argument(value string, sc Scope, mut lines []string) string {
 // called in a value context (`{{ doubled }}` → `recv.doubled()`) and stays a method
 // value in a handler; inside `${}` it is always a value. A plain field becomes
 // `recv.name`, and anything else is left as is: a variable of a @for around the
-// expression (also one named like a field), or an external. It works on bind.tokens,
+// expression (also one named like a field), or an external. It works on lexer.tokens,
 // so member tails and literals pass through untouched. A member named like a V
 // keyword (`type`, `go`, `match`) is qualified too, except where V reads the name as
-// syntax (see bind.soft_keyword_is_syntax).
+// syntax (see lexer.soft_keyword_is_syntax).
 fn (c &Component) qualify(expr string, value_ctx bool, sc Scope) string {
 	recv := sc.recv
-	toks := bind.tokens(bind.code(expr))
+	toks := lexer.tokens(lexer.code(expr))
 	mut out := strings.new_builder(expr.len + 16)
 	mut interp := 0 // depth of the `${…}` we are in
 	for i, t in toks {
 		if t.kind == .interp {
 			interp += if t.text == '}' { -1 } else { 1 }
 		}
-		is_ref := (t.kind == .ident && !bind.is_element(toks, i))
+		is_ref := (t.kind == .ident && !lexer.is_element(toks, i))
 			|| (t.kind == .keyword && t.text !in ['true', 'false', 'none'] && c.resolves_ref(t.text)
-				&& !(bind.is_soft_keyword(t.text) && bind.soft_keyword_is_syntax(toks, i)))
+				&& !(lexer.is_soft_keyword(t.text) && lexer.soft_keyword_is_syntax(toks, i)))
 		if !is_ref {
-			if t.kind == .member && (t.text == 'type' || bind.is_keyword(t.text)) {
+			if t.kind == .member && (t.text == 'type' || lexer.is_keyword(t.text)) {
 				out.write_string('@') // a field that is `@type` in its struct
 			}
 			out.write_string(t.text)
@@ -711,7 +683,7 @@ fn (c &Component) qualify(expr string, value_ctx bool, sc Scope) string {
 		}
 		name := t.text
 		field := c.field(name) or { Field{} }
-		if name == bind.event_name {
+		if name == lexer.event_name {
 			out.write_string(sc.name('event'))
 		} else if sc.loop_of(name) != none {
 			out.write_string(name)
@@ -719,7 +691,7 @@ fn (c &Component) qualify(expr string, value_ctx bool, sc Scope) string {
 			itself := next_is_signal_api(toks, i) || prev_is_mut_or_ref(toks, i)
 			out.write_string('${recv}.${field.in_v}' + if itself { '' } else { '.get()' })
 		} else if c.has_method(name) && !c.is_field(name) {
-			if (value_ctx || interp > 0) && !bind.next_is_call(toks, i) {
+			if (value_ctx || interp > 0) && !lexer.next_is_call(toks, i) {
 				out.write_string('${recv}.${name}()')
 			} else {
 				out.write_string('${recv}.${name}')
@@ -735,7 +707,7 @@ fn (c &Component) qualify(expr string, value_ctx bool, sc Scope) string {
 
 // next_is_signal_api reports whether toks[i] is followed by `.get`, `.peek`,
 // `.set` or `.update`: the Signal itself is meant there, not its value.
-fn next_is_signal_api(toks []bind.Token, i int) bool {
+fn next_is_signal_api(toks []lexer.Token, i int) bool {
 	mut k := i + 1
 	for k < toks.len && toks[k].kind == .space {
 		k++
@@ -752,7 +724,7 @@ fn next_is_signal_api(toks []bind.Token, i int) bool {
 
 // prev_is_mut_or_ref reports whether toks[i] is passed as `mut x` or `&x`: the
 // Signal itself goes to a method that takes one.
-fn prev_is_mut_or_ref(toks []bind.Token, i int) bool {
+fn prev_is_mut_or_ref(toks []lexer.Token, i int) bool {
 	mut k := i - 1
 	for k >= 0 && toks[k].kind == .space {
 		k--
@@ -847,48 +819,18 @@ fn esc(s string) string {
 	return s.replace('\\', '\\\\').replace("'", "\\'").replace('$', '\\$')
 }
 
-fn is_bare_ident(s string) bool {
-	if s == '' || !bind.is_ident_start(s[0]) {
-		return false
-	}
-	for ch in s {
-		if !bind.is_ident_part(ch) {
-			return false
-		}
-	}
-	return true
-}
-
-fn is_space(c u8) bool {
-	return c == ` ` || c == `\t` || c == `\n` || c == `\r`
-}
-
-fn index_of(s string, sub string, from int) int {
-	if sub == '' {
-		return from
-	}
-	mut i := if from < 0 { 0 } else { from }
-	for i + sub.len <= s.len {
-		if s[i..i + sub.len] == sub {
-			return i
-		}
-		i++
-	}
-	return -1
-}
-
 // find_word_from finds `word` as a whole token (identifier-bounded) at or after
 // `from`, or -1.
 fn find_word_from(src string, word string, from int) int {
 	mut i := if from < 0 { 0 } else { from }
 	for {
-		idx := index_of(src, word, i)
+		idx := src.index_after_(word, i)
 		if idx < 0 {
 			return -1
 		}
-		before_ok := idx == 0 || !bind.is_ident_part(src[idx - 1])
+		before_ok := idx == 0 || !lexer.is_ident_part(src[idx - 1])
 		after := idx + word.len
-		after_ok := after >= src.len || !bind.is_ident_part(src[after])
+		after_ok := after >= src.len || !lexer.is_ident_part(src[after])
 		if before_ok && after_ok {
 			return idx
 		}

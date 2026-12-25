@@ -7,7 +7,7 @@
 // one, which leads to the row around it and in the end to the component.
 module component
 
-import vcsr.bind
+import vcsr.lexer
 
 // Loop is a @for around a template.
 struct Loop {
@@ -101,7 +101,7 @@ fn (sc Scope) params() string {
 // component and the loop variables it names, and the rows that lead to them from
 // `ctxp`. `given` is how many of the innermost loops the helper sees to itself.
 fn (c &Component) locals(sc Scope, body string, given int) []string {
-	names := bind.tokens(body).filter(it.kind == .ident).map(it.text)
+	names := lexer.tokens(body).filter(it.kind == .ident).map(it.text)
 	loops := sc.loops[..sc.loops.len - given]
 	mut vars := []string{}
 	mut far := loops.len // the outermost loop it has to reach

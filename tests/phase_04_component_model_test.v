@@ -40,7 +40,6 @@ fn counter() component.Component {
 fn test_extracts_struct_and_fields() {
 	c := counter()
 	assert c.name == 'Counter'
-	assert c.signal_field('count')!.typ == 'int'
 	assert c.has_method('inc')
 }
 
@@ -174,9 +173,7 @@ fn test_only_code_is_read_for_the_component() {
 
 fn test_template_refs_resolve_against_struct() {
 	c := counter()
-	// {{ count }} resolves to the `count` signal field; @click="inc" to the method
-	assert c.resolves_ref('count')
-	assert c.resolves_handler('inc')
+	assert c.resolves_ref('count') && c.resolves_ref('inc')
 }
 
 fn test_unknown_reference_is_compile_error() {
@@ -939,15 +936,13 @@ mut:
 '
 		html: '<p>{{ count }}<b @for="tag in tags">{{ tag }}</b></p>'
 	)!
-	assert c.signal_field('count')!.typ == 'int'
 	src := c.codegen()!.source
 	assert src.contains('runtime.to_str(p.count.get())')
 	assert src.contains('from := p.tags.get()\n') && src.contains('runtime.patch_list[string](')
 }
 
 fn test_a_type_that_only_speaks_of_a_signal_is_none() {
-	c := analyze(
-		v:    '
+	probe := '
 import vcsr
 
 @[vcsr.Component]
@@ -965,13 +960,9 @@ mut:
 	other vcsr.NoSignal[int]
 }
 '
-		html: '<p>{{ one }}</p>'
-	)!
-	for name in ['one', 'two', 'three', 'four'] {
-		assert c.signal_field(name)!.typ == 'int', name
-	}
-	for name in ['maybe', 'give', 'all', 'by', 'from', 'other'] {
-		assert c.signal_field(name) == none, name
+	for name in ['one', 'two', 'three', 'four', 'maybe', 'give', 'all', 'by', 'from', 'other'] {
+		src := analyze(v: probe, html: '<p>{{ ${name} }}</p>')!.codegen()!.source
+		assert src.contains('p.${name}.get()') == (name in ['one', 'two', 'three', 'four']), name
 	}
 }
 

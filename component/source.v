@@ -1,6 +1,6 @@
 module component
 
-import vcsr.bind
+import vcsr.lexer
 
 // How vcsr reads a logic file: only its code, never what a comment or a string
 // of it says, and only the struct that the file marks as the component.
@@ -21,9 +21,9 @@ fn code_only(src string) string {
 			continue
 		}
 		if src[i] == `/` && next in [`/`, `*`] {
-			i = bind.comment_end(src, i, src.len) or { return src }
+			i = lexer.comment_end(src, i, src.len) or { return src }
 		} else if src[i] == `#` && next != `[` {
-			i = index_of(src, '\n', i)
+			i = src.index_after_('\n', i)
 			if i < 0 {
 				i = src.len
 			}
@@ -50,14 +50,14 @@ fn blank(mut code []u8, from int, to int) {
 // comment.
 fn literal_end(src string, i int) ?int {
 	mut from := i
-	for from > 0 && bind.is_ident_part(src[from - 1]) {
+	for from > 0 && lexer.is_ident_part(src[from - 1]) {
 		from--
 	}
 	before := src[from..i]
 	end := if before in ['r', 'c'] {
-		bind.quoted_end(src, i)
-	} else if before in ['', 'js'] || bind.is_keyword(before) {
-		bind.string_end(src, i)
+		lexer.quoted_end(src, i)
+	} else if before in ['', 'js'] || lexer.is_keyword(before) {
+		lexer.string_end(src, i)
 	} else {
 		return none
 	}
@@ -65,10 +65,10 @@ fn literal_end(src string, i int) ?int {
 		return none
 	}
 	mut to := end
-	for to < src.len && bind.is_ident_part(src[to]) {
+	for to < src.len && lexer.is_ident_part(src[to]) {
 		to++
 	}
-	return if to == end || bind.is_keyword(src[end..to]) { end } else { none }
+	return if to == end || lexer.is_keyword(src[end..to]) { end } else { none }
 }
 
 // Import is an `import` of a logic file.
@@ -80,7 +80,7 @@ struct Import {
 
 fn parse_imports(code string) []Import {
 	mut out := []Import{}
-	toks := bind.tokens(code).filter(it.kind != .space).map(it.text)
+	toks := lexer.tokens(code).filter(it.kind != .space).map(it.text)
 	for i := 0; i + 1 < toks.len; i++ {
 		if toks[i] != 'import' {
 			continue
@@ -127,7 +127,7 @@ fn module_of(code string) string {
 fn type_parts(typ string) []string {
 	mut out := []string{}
 	mut room := false // before this token. V takes `& vcsr . Signal [int]` too
-	for t in bind.tokens(typ) {
+	for t in lexer.tokens(typ) {
 		if t.kind == .space {
 			room = out.len > 0
 			continue
@@ -170,13 +170,13 @@ fn in_full(typ string, imports []Import) string {
 // it takes the whole name. `component` is how the mark was written before V refused
 // attributes that nothing declares.
 fn component_mark(code string, imports []Import) int {
-	mut at := index_of(code, '@[', 0)
+	mut at := code.index_after_('@[', 0)
 	for at >= 0 {
 		end := closing(code, at + 1)
 		if attributes(code[at + 2..end]).any(in_full(it, imports) in ['component', 'vcsr.Component']) {
 			return at
 		}
-		at = index_of(code, '@[', end)
+		at = code.index_after_('@[', end)
 	}
 	return 0
 }
@@ -201,7 +201,7 @@ fn closing(code string, open int) int {
 // (`table: 'todos'`) or arguments (`Route(path: '/')`), and the names in a condition
 // (`if debug && linux`) are none. V takes two with no more than a space between them.
 fn attributes(group string) []string {
-	toks := bind.tokens(group).filter(it.kind != .space)
+	toks := lexer.tokens(group).filter(it.kind != .space)
 	mut names := []string{}
 	mut i := 0
 	for i < toks.len {
@@ -233,7 +233,7 @@ fn attributes(group string) []string {
 }
 
 // token_at is where the next `text` is in `toks`, from `i` on, or the end of them.
-fn token_at(toks []bind.Token, text string, i int) int {
+fn token_at(toks []lexer.Token, text string, i int) int {
 	for k in i .. toks.len {
 		if toks[k].text == text {
 			return k

@@ -388,7 +388,7 @@ fn split_for(v string) ?ast.Each {
 	t := v.trim_space()
 	mut i := 0
 	if t.starts_with('(') {
-		i = index_of(t, ')', 0) + 1
+		i = t.index_after_(')', 0) + 1
 	} else {
 		for i < t.len && !is_ws(t[i]) {
 			i++
@@ -510,7 +510,7 @@ fn (mut p Parser) read_text(mut parent ast.Node, to int) ! {
 			continue
 		}
 		if p.has('{{') {
-			close := index_of(p.src, '}}', p.pos + 2)
+			close := p.src.index_after_('}}', p.pos + 2)
 			if close < 0 || close + 2 > limit {
 				return error('unterminated {{ at ${p.at(p.pos)} (missing }})')
 			}
@@ -581,7 +581,7 @@ fn (mut p Parser) parse_text_body(mut node ast.Node, open int) ! {
 fn (p &Parser) find_end_tag(tag string) int {
 	mut i := p.pos
 	for {
-		i = index_of(p.src, '</', i)
+		i = p.src.index_after_('</', i)
 		if i < 0 {
 			return -1
 		}
@@ -793,15 +793,6 @@ fn has_at(s string, i int, sub string) bool {
 		}
 	}
 	return true
-}
-
-fn index_of(s string, sub string, from int) int {
-	for i := from; i + sub.len <= s.len; i++ {
-		if has_at(s, i, sub) {
-			return i
-		}
-	}
-	return -1
 }
 
 // lower is `s.to_lower()` without the copy when `s` has no capitals.

@@ -2,7 +2,7 @@
 // puts it there.
 module component
 
-import vcsr.bind
+import vcsr.lexer
 
 // entry_file is the file vcsr writes for the page to start with (see Component.entry). By
 // its name, V compiles it for the browser only.
@@ -87,7 +87,7 @@ fn vcsr_boot() {
 
 // has_main reports whether a V file has the `main` of its program.
 pub fn has_main(source string) bool {
-	toks := bind.tokens(code_only(source)).filter(it.kind != .space)
+	toks := lexer.tokens(code_only(source)).filter(it.kind != .space)
 	for i in 1 .. toks.len {
 		if toks[i - 1].text == 'fn' && toks[i].text == 'main' {
 			return true
@@ -101,16 +101,16 @@ pub fn has_main(source string) bool {
 pub fn exports(source string) []string {
 	code := code_only(source)
 	mut names := []string{}
-	mut at := index_of(code, '@[', 0)
+	mut at := code.index_after_('@[', 0)
 	for at >= 0 {
 		end := closing(code, at + 1)
-		toks := bind.tokens(source[at + 2..end]).filter(it.kind != .space)
+		toks := lexer.tokens(source[at + 2..end]).filter(it.kind != .space)
 		for i in 2 .. toks.len {
 			if toks[i - 2].text == 'export' && toks[i - 1].text == ':' && toks[i].kind == .str {
 				names << toks[i].text[1..toks[i].text.len - 1]
 			}
 		}
-		at = index_of(code, '@[', end)
+		at = code.index_after_('@[', end)
 	}
 	return names
 }

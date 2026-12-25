@@ -16,7 +16,7 @@ module component
 import strconv
 import strings
 import vcsr.ast
-import vcsr.bind
+import vcsr.lexer
 import vcsr.parser
 import vcsr.slots
 
@@ -49,7 +49,7 @@ fn (c &Component) emit_child(mut b strings.Builder, slot string, node ast.Node, 
 		} else if !p.bound {
 			given[f.name] = if f.kind == .prop { 'vcsr.prop[${typ}](${value})' } else { value }
 		} else if has_no_room(child.types.real(f.typ), p.expr) {
-			return c.wrong(node.pos, '${bind.code(p.expr)} is no ${f.typ}, which `${f.name}` of ${tag} takes')
+			return c.wrong(node.pos, '${lexer.code(p.expr)} is no ${f.typ}, which `${f.name}` of ${tag} takes')
 		} else if f.kind == .prop {
 			helper := '${slot}_prop_${f.name}'
 			now := c.signal_itself(p.expr, f.typ, sc) or {
@@ -121,8 +121,8 @@ fn (l &Logic) given_field(name string, given map[string]string) !Field {
 // `child` takes, as far as vcsr knows the types: it tells a signal from a value, and a
 // text, a number and a bool from one another. The rest is V's to say.
 fn (c &Component) check_given(node ast.Node, p ast.Prop, f Field, child Logic, sc Scope) ! {
-	said := bind.code(p.expr)
-	toks := bind.tokens(said).filter(it.kind != .space)
+	said := lexer.code(p.expr)
+	toks := lexer.tokens(said).filter(it.kind != .space)
 	typ := c.path_type(toks, sc)
 	kind, _ := kind_of(typ)
 	takes := if f.kind == .prop { f.typ } else { f.decl }
@@ -182,7 +182,7 @@ fn is_in_range(typ string, digits string, negative bool) bool {
 // signal_itself is the signal that `expr` names, if that is what a field of type `typ`
 // takes: `:count="n"`, for a &vcsr.Signal[int].
 fn (c &Component) signal_itself(expr string, typ string, sc Scope) ?string {
-	name := bind.code(expr)
+	name := lexer.code(expr)
 	kind, held := kind_of(typ)
 	if kind != .signal || sc.loop_of(name) != none {
 		return none
@@ -197,7 +197,7 @@ fn (c &Component) signal_itself(expr string, typ string, sc Scope) ?string {
 // can_change is a name in `expr` whose value may be another one later: that of a signal,
 // a prop, a loop variable, or a method, which may read one.
 fn (c &Component) can_change(expr string, sc Scope) ?string {
-	for name in bind.free_idents(expr) {
+	for name in lexer.free_idents(expr) {
 		if sc.loop_of(name) != none || (c.kind_of_field(name) or { FieldKind.signal }) != .plain {
 			return name
 		}
@@ -226,7 +226,7 @@ fn literal(typ string, said string) ?string {
 			if family(typ) != 'number' {
 				return none
 			}
-			mut toks := bind.tokens(text.trim_space())
+			mut toks := lexer.tokens(text.trim_space())
 			negative := toks.len == 2 && toks[0].text == '-' && typ[0] != `u`
 			if negative {
 				toks.delete(0)
@@ -245,7 +245,7 @@ fn literal(typ string, said string) ?string {
 // has_no_room reports whether `expr` is a whole number that the integer type `typ` has no
 // room for: V would only say so of the generated file, or cut it.
 fn has_no_room(typ string, expr string) bool {
-	mut digits := bind.code(expr)
+	mut digits := lexer.code(expr)
 	negative := digits.starts_with('-')
 	digits = digits.trim_left('- ')
 	if typ !in integer_bits || digits == '' || !digits.bytes().all(it.is_digit()) {

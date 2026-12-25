@@ -4,7 +4,7 @@
 // enough to resolve template references and write receivers.
 module component
 
-import vcsr.bind
+import vcsr.lexer
 
 // Logic is what vcsr reads from `name.v`: what a template of the component, or of one that
 // uses it, can name.
@@ -125,11 +125,11 @@ fn (l &Logic) field(name string) ?Field {
 // struct_at reads the name and the body of the struct whose `struct` is at `at`.
 fn struct_at(src string, at int) !(string, string) {
 	mut j := at + 'struct'.len
-	for j < src.len && is_space(src[j]) {
+	for j < src.len && lexer.is_space(src[j]) {
 		j++
 	}
 	start := j
-	for j < src.len && bind.is_ident_part(src[j]) {
+	for j < src.len && lexer.is_ident_part(src[j]) {
 		j++
 	}
 	name := src[start..j]
@@ -206,7 +206,7 @@ fn parse_methods(src string) []Method {
 	mut out := []Method{}
 	for i := find_word_from(src, 'fn', 0); i >= 0; i = find_word_from(src, 'fn', i + 1) {
 		mut j := i + 'fn'.len
-		for j < src.len && is_space(src[j]) {
+		for j < src.len && lexer.is_space(src[j]) {
 			j++
 		}
 		if j >= src.len || src[j] != `(` {
@@ -218,11 +218,11 @@ fn parse_methods(src string) []Method {
 		}
 		receiver := src[j + 1..end].fields() // `mut c Counter`
 		j = end + 1
-		for j < src.len && is_space(src[j]) {
+		for j < src.len && lexer.is_space(src[j]) {
 			j++
 		}
 		start := j
-		for j < src.len && bind.is_ident_part(src[j]) {
+		for j < src.len && lexer.is_ident_part(src[j]) {
 			j++
 		}
 		name := src[start..j]
@@ -248,7 +248,7 @@ fn parse_methods(src string) []Method {
 // items_in is how many items a list in brackets has: `a int, f fn (b int, c int)` has two. The
 // last one is left out if it may be nothing (`rest ...int`).
 fn items_in(list string) int {
-	toks := bind.tokens(list).filter(it.kind != .space)
+	toks := lexer.tokens(list).filter(it.kind != .space)
 	mut n, mut depth := 0, 0
 	for k, t in toks {
 		if depth == 0 && t.text == '.' && toks[k..].len > 3 && toks[k + 1].text == '.'

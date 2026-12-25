@@ -1,13 +1,13 @@
-module bind
-
-// The template-expression lexer shared by free_idents (phase 03) and component
-// codegen's qualify (phase 04), so both agree on what an identifier is.
+// The V in a template (`{{ count + 1 }}`) and in a logic file, as tokens. What checks the names
+// in an expression (free_idents) and what writes them in full (component's qualify) both read
+// it here, so they agree on what an identifier is.
 //
 // It is LOSSLESS: concatenating every token's `text` gives back the input, so a
 // rewriter can copy tokens through and only replace the identifiers it
 // qualifies. It knows V's literal forms — numbers (`1e5`, `0xff`, `1_000`),
 // escaped and `${}`-interpolated strings, `rune`s — and V's keywords and builtin
 // type names, so none of those are mistaken for references to the component.
+module lexer
 
 pub enum TokenKind {
 	ident    // a free identifier: `count`, `user` in `user.name`, `$event`
@@ -429,4 +429,36 @@ pub fn is_ident_start(c u8) bool {
 
 pub fn is_ident_part(c u8) bool {
 	return is_ident_start(c) || is_digit(c)
+}
+
+// is_space reports whether `c` is white space in V.
+pub fn is_space(c u8) bool {
+	return c in [` `, `\t`, `\n`, `\r`]
+}
+
+// free_idents extracts the base free identifiers of an expression, in order of
+// first appearance — the identifiers the component must resolve (signals,
+// fields, methods) or the template must bind (@for loop variables). Member
+// tails (`.x`), literals, V keywords and builtin type names are excluded (but
+// `type` is a reference), and so are the names V gives an element inside
+// filter/map/… (`it`) and sort/sorted (`a`, `b`);
+// identifiers inside `${}` string interpolations are included.
+//   'count'                -> ['count']
+//   'a + b * 2'            -> ['a', 'b']
+//   'user.name'            -> ['user']
+//   'int(x) < 1e5'         -> ['x']
+//   "'hi ${name}' + tail"  -> ['name', 'tail']
+pub fn free_idents(expr string) []string {
+	mut out := []string{}
+	toks := tokens(expr)
+	for i, t in toks {
+		// `type` and `it` are names V reserves but can't read as syntax here:
+		// references (a component may have a field called `type`)
+		is_ref := (t.kind == .ident || (t.kind == .keyword && t.text in ['type', 'it']))
+			&& !is_element(toks, i)
+		if is_ref && t.text !in out {
+			out << t.text
+		}
+	}
+	return out
 }

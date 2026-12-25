@@ -243,7 +243,7 @@ Each part of vcsr has a test file, numbered in the order they were made.
 |---|---|---|
 | 01 ✅ | [phase_01_template_parser_test.v](tests/phase_01_template_parser_test.v) | parse a `.html` template file → AST (interpolation, events, directives) — **implemented** ([ast/](ast), [parser/](parser)) |
 | 02 ✅ | [phase_02_slot_extraction_test.v](tests/phase_02_slot_extraction_test.v) | AST → static skeleton + slot table — **implemented** ([slots/](slots)) |
-| 03 ✅ | [phase_03_reactive_binding_test.v](tests/phase_03_reactive_binding_test.v) | slots → fine-grained signal bindings — **implemented** ([bind/](bind)) |
+| 03 ✅ | [phase_03_expressions_test.v](tests/phase_03_expressions_test.v) | the V in a template: which names an expression reads — **implemented** ([lexer/](lexer)) |
 | 04 ✅ | [phase_04_component_model_test.v](tests/phase_04_component_model_test.v) | pair `.v`/`.html`/`.css`, resolve refs, **emit plain V** (no builtins) — **implemented** ([component/](component)) |
 | 05 ✅ | [phase_05_scoped_css_test.v](tests/phase_05_scoped_css_test.v) | parse a `.css` file → scope it to its component, by attribute — **implemented** ([css/](css)) |
 | 07 ✅ | [phase_07_wasm_module_test.v](tests/phase_07_wasm_module_test.v) | the module that V and clang make, run in Node: each call that it makes to the page, and that the page has every one ([docs/WASM-ABI.md](docs/WASM-ABI.md)) — **implemented** ([toolchain/](toolchain), [runtime/](runtime)); needs a wasi-sdk, and says so without one |
@@ -259,7 +259,7 @@ Each part of vcsr has a test file, numbered in the order they were made.
 
 ### Building & testing
 
-All modules (`ast`, `parser`, `slots`, `bind`, `component`, `css`, `router`,
+All modules (`ast`, `parser`, `slots`, `lexer`, `component`, `css`, `router`,
 `runtime`, `toolchain`, `bundle`, `serve`) are plain V under the `vcsr` module name. To
 resolve `import vcsr.*`, put the repo on V's module path (clone it as `vcsr/`,
 or symlink it). The bundle and the server use vanilla, so that has to be there too:

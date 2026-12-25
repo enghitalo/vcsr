@@ -5,12 +5,12 @@
 module component
 
 import vcsr.ast
-import vcsr.bind
+import vcsr.lexer
 
 // check_bind checks that a @bind has a signal, and one that holds what its field gives.
 fn (c &Component) check_bind(node ast.Node, target string, sc Scope) ! {
-	name := bind.code(target)
-	toks := bind.tokens(name).filter(it.kind != .space)
+	name := lexer.code(target)
+	toks := lexer.tokens(name).filter(it.kind != .space)
 	typ := if toks.len == 1 && sc.loop_of(name) == none && c.is_field(name) {
 		c.types.fields['${c.name}.${name}']
 	} else {
@@ -45,8 +45,8 @@ fn (c &Component) check_bind(node ast.Node, target string, sc Scope) ! {
 // (`task.done`) would be a text about the signal.
 fn (c &Component) check_value(node ast.Node, what string, expr string, sc Scope) ! {
 	c.check_expr(node, expr, sc, false)!
-	code := bind.code(expr)
-	kind, _ := kind_of(c.path_type(bind.tokens(code).filter(it.kind != .space), sc))
+	code := lexer.code(expr)
+	kind, _ := kind_of(c.path_type(lexer.tokens(code).filter(it.kind != .space), sc))
 	if kind in [.signal, .prop] {
 		at := if what == '' { '{{ ${code} }}' } else { '${what}="${code}"' }
 		return c.wrong(node.pos, '${at}: this is a ${kind}, and what it holds is ${code}.get()')
@@ -57,8 +57,8 @@ fn (c &Component) check_value(node ast.Node, what string, expr string, sc Scope)
 // @if, a class:name or a boolean attribute.
 fn (c &Component) check_condition(node ast.Node, what string, expr string, sc Scope) ! {
 	c.check_expr(node, expr, sc, false)!
-	code := bind.code(expr)
-	toks := bind.tokens(code).filter(it.kind != .space)
+	code := lexer.code(expr)
+	toks := lexer.tokens(code).filter(it.kind != .space)
 	not := toks[0].text == '!'
 	if not && toks.len == 1 {
 		return c.wrong(node.pos, '${what}="!": there is nothing after the !')
@@ -71,13 +71,13 @@ fn (c &Component) check_condition(node ast.Node, what string, expr string, sc Sc
 
 // check_handler checks that a handler which is only the name of a method can be called so.
 fn (c &Component) check_handler(node ast.Node, ev ast.EventBinding, sc Scope) ! {
-	name := bind.code(ev.handler_expr)
+	name := lexer.code(ev.handler_expr)
 	if sc.loop_of(name) != none {
 		return c.wrong(node.pos, '`${name}` is a variable of a @for, and not a handler')
 	}
 	at := '@${ev.name}="${name}"'
-	if !is_bare_ident(name) {
-		toks := bind.tokens(name)
+	if !name.is_identifier() {
+		toks := lexer.tokens(name)
 		if toks.len > 1 && toks.all(it.kind in [.ident, .member] || it.text == '.') {
 			return c.wrong(node.pos, '${at}: this only names a method, and runs nothing: write ${name}(…)')
 		}
@@ -100,12 +100,12 @@ fn (c &Component) check_handler(node ast.Node, ev ast.EventBinding, sc Scope) ! 
 
 // path_type is the type of an expression that is only a name and what follows it, or ''
 // for one with an operator, or whose type vcsr cannot tell.
-fn (c &Component) path_type(toks []bind.Token, sc Scope) string {
+fn (c &Component) path_type(toks []lexer.Token, sc Scope) string {
 	return if is_path(toks) { c.type_of(toks, sc) } else { '' }
 }
 
 // is_path reports whether an expression is only a name, or a literal, and what follows it.
-fn is_path(toks []bind.Token) bool {
+fn is_path(toks []lexer.Token) bool {
 	mut depth := 0
 	for t in toks {
 		if t.kind == .punct && t.text in ['(', '[', '{'] {
