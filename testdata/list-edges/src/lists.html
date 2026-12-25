@@ -28,11 +28,11 @@
   </ul>
 
   <!-- rows that need their place: in a table, a <select>, <svg>; beside text; a list
-       that is a branch; a child component, which leaves nothing until roadmap 7 -->
+       that is a branch (rows that are components: ../../component-edges) -->
   <table class="rows"><tbody><tr @for="t in tasks" :key="t.id"><td>{{ t.id }}</td><td @for="s in t.subs">{{ s }}</td></tr></tbody></table>
   <select class="pick" @bind="pick"><option @for="t in tags" :key="t" :value="t">{{ t }}</option></select>
   <svg class="dots" viewBox="0 0 9 9"><circle @for="i in 0..n" cy="4" r="1" :cx="i * 3"></circle></svg>
-  <p class="between">a {{ n }} <b @for="t in tags">{{ t }}</b> z<Link @for="t in tags" to="/">{{ t }}</Link></p>
+  <p class="between">a {{ n }} <b @for="t in tags">{{ t }}</b> z</p>
   <div class="branch"><ul @if="open"><li @for="t in tags">{{ t }}</li></ul><p @else><i @for="t in tasks">{{ t.id }}</i></p></div>
 
   <!-- rows that keep their elements while they move; every kind of binding in a row -->

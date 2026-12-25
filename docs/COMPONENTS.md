@@ -1,13 +1,13 @@
 # Components
 
-How components are declared, referenced, composed, and compiled in vcsr — and
-the performance reasoning behind the composition strategy. Read alongside
-[ARCHITECTURE.md](ARCHITECTURE.md) (the file-triplet + plain-V codegen) and
-[DESIGN.md](DESIGN.md) (the clone-and-patch render model).
+How components are declared, used, put together and compiled in vcsr, and what that costs.
+Read alongside [ARCHITECTURE.md](ARCHITECTURE.md) (the file triplet, and the plain V it
+becomes) and [DESIGN.md](DESIGN.md) (the clone-and-patch render model).
 
-> Status: design. Phase 01 (parser) and phase 02 (slots) are implemented; the
-> component model below is what **phase 04** (component) and **phase 06**
-> (router/splitting) will encode. Code samples are illustrative.
+> Status: what is here works, natively and in the browser.
+> [examples/components](../examples/components) shows it, and
+> [testdata/component-edges](../testdata/component-edges) has the edge cases. What is not
+> there yet is in [§8](#8-not-there-yet).
 
 ## 1. A component is a file triplet
 
@@ -21,178 +21,229 @@ counter/
 └── counter.css    # scoped styles (optional)
 ```
 
-`counter.v` holds **only logic** — vcsr generates `view()`/`style()` into
+`counter.v` holds **only logic**: vcsr generates `view()`/`style()` into
 `counter.gen.v`. See [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## 2. Referencing a component: PascalCase = the struct name
 
 A component is used in a template by a **PascalCase tag equal to its struct
-name** — a 1:1 mapping, no prefix or kebab-case transform to remember:
+name**, a 1:1 mapping with no prefix or kebab-case transform to remember:
 
 ```html
 <!-- home.html -->
 <main>
-  <Button label="+1" @click="inc" />
+  <Button label="+1" @pressed="inc" />
   <UserCard :user="current" />
 </main>
 ```
 
-`<Button>` ↔ `struct Button`, `<UserCard>` ↔ `struct UserCard`. This matches
-JSX/Vue/Svelte and keeps the source readable: the tag literally names the type.
+`<Button>` is `struct Button`, `<UserCard>` is `struct UserCard`. The components of a
+directory can use each other: `vcsr gen src` (and `vcsr wasm src`) reads every triplet in
+it, then generates each one knowing the others.
 
-The parser distinguishes a component from a built-in element by the
-**leading-uppercase rule** (`parser.is_component_name`): `<Button>` →
-`NodeKind.component`, `<button>` → `NodeKind.element`.
+The parser tells a component from an element by the **leading-uppercase rule**
+(`parser.is_component_name`): `<Button>` is a component, `<button>` an element. A name that
+is all HTML in capitals too, like `<H1>` or `<A>`, stays HTML, so a component cannot be
+called that, and vcsr says so.
 
 ### The invariant that makes PascalCase safe
 
 HTML is case-insensitive: a browser's HTML parser lowercases tag names, so
-`<Button>` would become `<button>` (a real element — a silent collision). vcsr
+`<Button>` would become `<button>` (a real element, a silent collision). vcsr
 avoids this by a hard rule:
 
 > **A component tag is resolved at compile time and never appears in the static
 > skeleton handed to the browser's `<template>` parser.**
 
-Codegen either **inlines** the child or replaces it with a **mount anchor**
-(below). A phase-04 test asserts that no component tag survives in
-`CompiledTemplate.html`. Because the browser never sees `<Button>`, the
-case-folding footgun cannot fire.
+What the skeleton has there is an anchor, a `<!---->`, and the view of the component goes
+before it. Because the browser never sees `<Button>`, the case-folding footgun cannot fire.
 
 ## 3. Props and events
 
-| In the template | Meaning | Cost |
-|---|---|---|
-| `label="+1"` | **static** prop (string literal) | set once; zero ongoing cost |
-| `:label="name"` | **bound** prop (reactive expression) | updates when `name` changes |
-| `@click="inc"` | event → a handler passed to the child | one listener bind |
+What a component takes are the fields of its struct, and the type of a field says how it
+is given:
 
-Props resolve in the **parent's** scope (`name`, `inc` are the parent struct's
-fields/methods). Props are type-checked against the child struct's fields at
-build time; an unknown or wrongly-typed prop is a compile error (phase 04).
+```v
+import vcsr { Emitter, EmitterOf, Prop, Signal }
 
-## 4. Composition strategy: inline by default, boundary on demand
+@[vcsr.Component]
+struct Stars {
+	max   int = 5        // <Stars max="10" />                     given once
+	value Prop[int]      // <Stars :value="track.stars" />         follows the expression
+	rated EmitterOf[int] // <Stars @rated="rate(track.id, $event)" />  tells who uses it
+	reset Emitter        // <Stars @reset="rate(track.id, 0)" />       the same, with no value
+mut:
+	open  &Signal[bool]  // <Stars :open="shown" />                a signal that both write
+}
+```
 
-This is the performance-critical decision. With fine-grained signals there is
-**no re-render** — every update is `O(slots that changed)` regardless of how
-components compose. So composition choice does **not** affect update cost; it
-affects **creation cost** (host/FFI crossings) and **binary size**. Two modes:
+| Field | In its own template | In its V | Who writes it |
+|---|---|---|---|
+| any plain type | `max` | `s.max` | nobody: it is given once |
+| `vcsr.Prop[T]` | `value` | `s.value.get()` | whoever uses the component |
+| `&vcsr.Signal[T]` | `open`, also in `@bind` | `s.open.get()`, `.set(…)` | both |
+| `vcsr.Emitter`, `vcsr.EmitterOf[T]` | `@click="rated.emit(n)"` | `s.rated.emit(n)` | |
 
-### Inline (vanishing components) — the default
+- The expressions are those of the one who **uses** the component: `track`, `rate` and
+  `shown` are its fields, methods and loop variables, and `$event` is what `emit(…)` was
+  given.
+- Without the `:`, what is given is the text itself, for a string, a number that the type
+  has room for, or a bool (`readonly` alone is `true`, as in HTML). It works for a `Prop`
+  too.
+- A `Prop` evaluates the expression when it is read, so whatever reads it runs again when
+  a signal in there is written. There is no copy to keep up to date, and a value that
+  nobody reads is never computed.
+- A plain field takes an expression only if what it names never changes, like another
+  plain field. For a signal, a prop, a method or a loop variable, the field has to be a
+  `Prop`: a value that is silently out of date is an error instead.
+- An item of a list may hold a signal of its own. A field `on Prop[&Signal[bool]]` follows
+  which one it is, and `@bind="on.get()"` writes it.
+- A signal without a default, and a field marked `@[required]`, have to be given. A signal
+  with a default that is not given is the component's own state: each use has one.
+- A field called like a keyword of V is `@type` in the struct, and `type` in a tag and in a
+  template. `:key` belongs to the `@for`, so a field with that name cannot be given.
 
-The child's compiled template is **merged into the parent's skeleton** at build
-time (its slot paths offset into the parent tree). The whole parent+children
-subtree is **one `<template>`, one `cloneNode`**, and props become ordinary
-slots. The component boundary disappears at runtime.
+vcsr checks all of that when it generates the code, and says where in the template:
 
-- ✅ Fewest clones and FFI crossings; props are direct slots.
-- ⚠️ Duplicates the child's markup wherever it's inlined (bigger data segment;
-  brotli mitigates, but startup parse grows).
+```
+page: <Stars> has no `stars`, but max, value, @rated, @reset, open (component Page, line 3, col 3 of the template)
+page: `max` of <Stars> is given once, and `n` can change: make it a vcsr.Prop[int], which follows it (component Page, line 3, col 3 of the template)
+page: "many" is no int, which `value` of <Stars> takes. An expression goes in :value="…" (component Page, line 3, col 3 of the template)
+page: `title` has type string, and `value` of <Stars> has type int (component Page, line 3, col 3 of the template)
+```
 
-### Boundary (register-once template + `mount`) — on demand
+It knows the types that the logic file names, and tells a text, a number and a bool from one
+another, and a signal from a value. The rest is for V to say, of the generated file: a longer
+expression, a struct given for another one, a handler that gives a method the wrong thing.
 
-The child keeps its own registered `<template>`; the parent's generated `view()`
-calls `child.mount(node)` at a placeholder, and `child.unmount()` on teardown.
+## 4. Composition: each component is a view of its own
 
-- ✅ One template per component (smaller binary); enables dedup, code-splitting,
-  dynamism, and per-item cloning for lists.
-- ⚠️ One extra clone + a `mount` call + slot re-resolution per instance.
+A component keeps its own `<template>`, registered once, and its own generated `view()`.
+Making the view of whoever uses it makes the component too, and puts it before its anchor.
 
-### The rule
+- Its markup and its code are in the wasm once, however many use it.
+- It works the same anywhere: in an element, as the branch of an `@if`, as the row of a
+  `@for`, as all there is to the template of another component.
+- It may use itself under an `@if` or a `@for`, as a tree does; without one it would never
+  end, and vcsr says so. The stack of the wasm has room for 700 levels or so. One that goes
+  deeper stops the page with an error (with V 0.5.3, the last few before that may show a
+  text wrong).
+- A part of a picture can be a component: one whose root is an element of SVG (`<g>`,
+  `<circle>`) or of MathML (`<mfrac>`) is made as such. `<a>`, `<title>`, `<style>` and
+  `<script>` are in HTML too, so as a root they are HTML: put a `<g>` around them.
+- What it holds has one owner, its view: effects, listeners, node handles and the
+  components in it go away with it, and it goes away with the view around it.
+- Its styles are for the elements of its own template (see
+  [examples/styling](../examples/styling)). Those of whoever uses it do not reach in, not
+  even its outer element: to place a component, wrap it.
 
-**Inline by default. Emit a boundary when any of these holds:**
+### Why it is not merged into the parent
 
-| Trigger | Why a boundary is required |
-|---|---|
-| used inside a `@for` list | clone the row template once per item — inlining N copies would explode the data segment |
-| **shared / hoisted to core** (used by ≥ N routes) | one copy in `core.wasm`, reused across chunks — dedup + cross-chunk reuse |
-| **lazy / in another chunk** (a route's component) | the child lives in a different `.wasm`; you can only reach it via `mount` over shared memory |
-| **dynamic** (`<component :is="expr">`) or **recursive** | the concrete child isn't known at compile time / can't be inlined infinitely |
+The first design of vcsr had the template of a component that is used once merged into that
+of its parent, to save a clone. This is what there is to save, measured in Chrome on what
+`vcsr wasm` builds: a `<span>` with a text, an attribute and a listener, written out in the
+parent and as a component.
 
-The "shared/hoisted" trigger reuses the **same usage count** phase 04 already
-computes for `decide_hoist` — a rare, one-off child inlines; a frequently-used
-or route-shared child becomes a boundary in core. So `decide_hoist` and
-`decide_inline_vs_boundary` are the same signal viewed two ways.
+| | written out | as a component | per component |
+|---|---|---|---|
+| make a list of 2,000 rows with one in each | 24 ms | 28 to 30 ms | 2 to 3 µs |
+| its layout, which the browser does | 55 ms | 55 ms | |
+| make a page with 30 of them | 0.3 ms | 0.45 ms | 3 to 5 µs |
+| a write that the 30 follow | 0.1 ms | 0.1 ms | nothing |
+| wasm memory for each | 820 B | 1,150 B | 330 B |
 
-## 5. Cost model (why the rule is what it is)
+A page would need some 200 components that are used once to be ready a millisecond
+earlier. The price would be their markup and code again in each place, and a second way to
+do props, state, hooks and styles that has to act just like the first. So vcsr has one way.
 
-Creation cost ≈ number of WASM↔host crossings:
+## 5. Cost model
+
+Creation cost is the number of crossings from wasm to the browser:
 
 ```
 creation ≈ (#cloneNode)  +  (#slot-node navigations)  +  (#initial binds)
 ```
 
-- **Inline** collapses `#cloneNode` to 1 for the whole subtree.
-- **Boundary** does 1 clone per component instance.
-- **Binds are the same either way** — each instance still attaches its own
-  listeners / sets its own initial text/attrs. Inlining saves clones and `mount`
-  calls, **not** binds.
+A component adds one clone, and one insertion before its anchor. The binds are the same
+wherever the markup is: each instance has listeners and first values of its own.
 
-Update cost is `O(changed slots)` in **both** modes (signals, no diff) — this is
-the big win over a Virtual DOM (`O(tree) + diff` per update) or an
-innerHTML re-render (re-parse, loses node identity/focus/state).
-
-Ranking for the common case (static composition, fine-grained updates):
-
-1. **Hybrid** (inline one-offs, boundary for list/shared/lazy/dynamic) — best
-   creation cost without exploding size or breaking code-splitting.
-2. Inline-only — fast, but bloats size and can't code-split.
-3. Boundary-only — fine; pays extra clones/`mount` for one-off children.
-4. Web Components — platform/shadow-DOM overhead.
-5. Virtual DOM — per-update diffing.
-6. innerHTML — re-parse, loses identity.
+Update cost is `O(changed slots)`, through any number of components: a prop is read by the
+slot that shows it, and nothing in between runs. This is the difference to a virtual DOM,
+which renders the components again and compares, and to writing `innerHTML`, which parses
+again and loses the focus, the selection and what is typed.
 
 ## 6. Lifecycle
 
-A component struct may define hooks; the generated `view()`/`mount()` wires them:
-
 | Hook | When |
 |---|---|
-| `on_mount()` | after the instance's nodes are in the document |
-| `on_destroy()` | before its nodes are removed (route change, list item removed) |
+| `fn (mut c Chart) on_mount()` | once it is on the page, with everything that changed along with it |
+| `fn (mut c Chart) on_destroy()` | before it leaves the page: by an `@if`, an `@for`, or with the view around it |
 
-Hooks run whether the component was inlined or mounted as a boundary — the
-codegen schedules them; inlining doesn't drop them. `spawn` inside `on_mount`
-runs on the browser event loop (see [DESIGN.md](DESIGN.md) §async).
+- The components in a component are mounted before it, and leave after it.
+- Its elements are still on the page in `on_destroy()`, but no longer follow its signals.
+  Its props, and those of the components around it that leave with it, have the value they
+  had when they were last read: the expression may be about something that is gone, like the
+  `items[0]` of a list that is empty now. So read in `on_mount()` what only `on_destroy()`
+  needs: a prop that nobody has read by then is computed then.
+- An effect that `on_mount()` makes (`vcsr.effect_ctx`) goes away with the component, and
+  like the page itself runs after the `@if` around it. One made anywhere else, in a handler
+  for one, is yours to dispose (`vcsr.effect_handle_ctx`).
+- A row that moves in its list does not leave it, so it runs neither.
+- A component that is built and thrown away before it got on the page runs neither.
+- What `on_mount()` writes shows at once: `examples/components` starts the draft of a title
+  there.
+
+The page has to be mounted: `runtime.mount_view(view, '#app')`. A native test that only
+looks at `view()` runs no hooks.
 
 ## 7. What the generated code looks like
 
-**Inlined child** — merged into the parent's single template; the `Button`'s
-text/click become slots in the parent's table:
+From [examples/components](../examples/components), for this row of the page:
+
+```html
+<Song @for="track in found" :key="track.id" :track="track" @rated="rate(track.id, $event)" … />
+```
+
+vcsr writes a function for each expression and each handler, and one that makes the
+component with them:
 
 ```v
-// home.gen.v (sketch) — one template for <main> + the inlined <Button>
-pub fn (mut h Home) view() vcsr.View {
-	mut ins := __home_tpl.instance()          // one clone for the whole subtree
-	runtime.bind_text(ins, 0, fn [h] () string { return h.count.get().str() })
-	runtime.bind_event(ins, 1, h.inc)         // the Button's @click, inlined
-	return ins.view()
+// playlist.gen.v (shortened)
+fn playlist_r3_prop_track(ctxp voidptr) Track {
+	mut row := unsafe { &runtime.ForRow[Track](ctxp) }
+	mut track := row.item.get()
+	return track
+}
+
+fn playlist_r3_on_rated(ctxp voidptr, event int) {
+	mut row := unsafe { &runtime.ForRow[Track](ctxp) }
+	mut p := unsafe { &Playlist(row.ctx) }
+	mut track := row.item.get()
+	p.rate(track.id, event)
+}
+
+fn playlist_r3_view(ctxp voidptr) runtime.View {
+	mut child := &Song{
+		track: vcsr.prop_ctx[Track](ctxp, playlist_r3_prop_track)
+		rated: vcsr.emitter_of_ctx[int](ctxp, playlist_r3_on_rated)
+	}
+	return child.view()
 }
 ```
 
-**Boundary child** — `Button` is shared/hoisted, so it's mounted:
+It is **plain V that imports only the `vcsr` runtime**, and the modules of the types it
+names: no `$`-builtins, no V compiler changes (the cardinal rule,
+[ARCHITECTURE.md](ARCHITECTURE.md)). Functions with a context, not closures, because a
+closure of V does not run on wasm.
 
-```v
-// home.gen.v (sketch) — Button reached via a mount anchor
-pub fn (mut h Home) view() vcsr.View {
-	mut ins := __home_tpl.instance()
-	mut btn := Button{ label: '+1', on_click: h.inc }  // props passed in
-	btn.mount(ins.anchor(0))                            // child owns its clone
-	return ins.view()
-}
-```
+## 8. Not there yet
 
-Both are **plain V importing only `vcsr.runtime`** — no `$`-builtins, no V
-compiler changes (the cardinal rule, [ARCHITECTURE.md](ARCHITECTURE.md)).
-
-## 8. Open questions (not yet specced)
-
-- **Content projection / children** (`<Card>…children…</Card>`, named slots) —
-  how a parent passes markup *into* a child. Likely a `<slot/>` placeholder in
-  the child template; deferred until the base model lands.
-- **Dynamic components** (`<component :is="expr">`) — always a boundary; needs a
-  registry keyed by component name.
-- **Recursion** (a component that transitively references itself) — must force a
-  boundary to terminate inlining; the compiler detects cycles in the component
-  graph.
-
-These don't block phases 01–06; they're follow-ups once static composition works.
+- **Content** (`<Card>…</Card>`): how whoever uses a component gives it markup. It will be
+  a `<slot/>` in the template of the component; until then vcsr refuses it.
+- **Dynamic components** (`<component :is="expr">`): a chain of `@if` does it when there are
+  a few to choose from.
+- **`@bind` and `class:name` on a component:** give it the signal (`:value="email"`), or a
+  prop that says how it should look.
+- **Components of other directories:** a template uses those beside it.
+- **Waiting for something in a hook** (a timer, a `fetch`): V on wasm has no way to be
+  called back by the browser yet, see [WEB-API-SUPPORT.md](WEB-API-SUPPORT.md).

@@ -4,11 +4,11 @@
 // Illustrative source.
 module shared
 
-import vcsr
+import vcsr { Emitter }
 
 @[vcsr.Component]
 pub struct Button {
 pub:
-	label    string
-	on_click fn ()
+	label string
+	click Emitter
 }

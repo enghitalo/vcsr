@@ -15,6 +15,7 @@ struct Loop {
 	index string // …and its index ('' for one it does not ask for)
 	typ   string // the type of the items, or the type parameter that stands for it
 	free  bool   // it is a type parameter: V finds the type out from the source
+	holds string // the type of the items as far as vcsr knows it, also if it is free
 	row   string // what a helper calls the loop's row
 }
 
@@ -28,9 +29,10 @@ struct Scope {
 const free_types = ['T', 'U', 'W', 'X', 'Y', 'Z', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']
 
 // scope_of is the scope inside `loops`. What the generated code names itself (the
-// component, the rows) keeps clear of the names the template gave.
+// component, the rows) keeps clear of the names the template gave, and of the module's,
+// which V gives to no variable.
 fn (c &Component) scope_of(loops []Loop) Scope {
-	mut taken := []string{}
+	mut taken := [c.mod]
 	for l in loops {
 		taken << [l.item, l.index]
 	}
@@ -52,19 +54,19 @@ fn (c &Component) scope_of(loops []Loop) Scope {
 	}
 }
 
-// inside is the scope of the rows of a @for in `sc` whose items are of type `typ`
-// ('' if vcsr cannot tell).
-fn (c &Component) inside(sc Scope, item string, index string, typ string) !Scope {
+// inside is the scope of the rows of a @for in `sc` of `source`.
+fn (c &Component) inside(sc Scope, item string, index string, source Source) !Scope {
 	used := sc.loops.filter(it.free).len
-	if typ == '' && used == free_types.len {
+	if source.typ == '' && used == free_types.len {
 		return error('too many @for inside one another')
 	}
 	mut loops := sc.loops.clone()
 	loops << Loop{
 		item:  item
 		index: index
-		typ:   if typ == '' { free_types[used] } else { typ }
-		free:  typ == ''
+		typ:   if source.typ == '' { free_types[used] } else { source.typ }
+		free:  source.typ == ''
+		holds: source.item
 	}
 	return c.scope_of(loops)
 }

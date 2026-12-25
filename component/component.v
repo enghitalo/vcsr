@@ -21,15 +21,6 @@ import vcsr.css
 
 // --- public IR --------------------------------------------------------------
 
-// A struct field discovered in the logic file. Signal fields carry their inner
-// generic type (`vcsr.Signal[int]` → typ = 'int'); `decl` is the type as declared.
-struct Field {
-	name      string
-	typ       string
-	decl      string
-	is_signal bool
-}
-
 // A signal field, as returned by `Component.signal_field`.
 pub struct SignalField {
 pub:
@@ -46,13 +37,11 @@ pub enum HoistDecision {
 // Component is the analyzed file triplet: the struct's shape plus the compiled
 // template and scoped styles, ready for codegen.
 pub struct Component {
+	Logic
+	known map[string]Logic // the components its template can use, by name
+	tree  ast.Tree
 pub:
-	name      string
 	children  []string // PascalCase child-component tags used in the template
-	fields    []Field
-	methods   []string
-	types     Types
-	tree      ast.Tree // the template
 	tmpl      slots.CompiledTemplate
 	bplan     bind.BindingPlan
 	style_src string // the scoped CSS (css.scope): style(), and injected by Template.instance()
@@ -74,13 +63,15 @@ pub:
 	v    string // the logic file (.v): @[vcsr.Component] struct + handlers
 	html string // the template file (.html)
 	css  string // the styles file (.css), optional
+	// the components beside it, which its template can use, by name (see read_logic)
+	components map[string]Logic
 }
 
 // analyze pairs the triplet, resolves the template against the struct, and
 // returns the Component IR. An unknown reference/handler, or a missing template,
 // is a build error.
 pub fn analyze(input AnalyzeInput) !Component {
-	logic := parse_logic(input.v)!
+	logic := read_logic(input.v)!
 	name := logic.name
 	if input.html.trim_space() == '' {
 		return error('component ${name} has no template (.html)')
@@ -111,13 +102,13 @@ pub fn analyze(input AnalyzeInput) !Component {
 	tmpl := slots.compile(tree, scope_attr: if has_css { css.scope_attr(name) } else { '' })!
 	bplan := bind.plan(tmpl)!
 
+	mut known := input.components.clone()
+	known[name] = logic
 	comp := Component{
-		name:      name
-		children:  children
-		fields:    logic.fields
-		methods:   logic.methods
-		types:     logic.types
+		Logic:     logic
+		known:     known
 		tree:      tree
+		children:  children
 		tmpl:      tmpl
 		bplan:     bplan
 		style_src: style
@@ -130,8 +121,8 @@ pub fn analyze(input AnalyzeInput) !Component {
 
 // signal_field returns the named signal field, or an error if absent.
 pub fn (c &Component) signal_field(name string) !SignalField {
-	for f in c.fields {
-		if f.name == name && f.is_signal {
+	if f := c.field(name) {
+		if f.kind == .signal {
 			return SignalField{
 				name: f.name
 				typ:  f.typ
@@ -146,22 +137,20 @@ pub fn (c &Component) has_method(name string) bool {
 	return name in c.methods
 }
 
-fn (c &Component) is_signal(name string) bool {
-	for f in c.fields {
-		if f.name == name && f.is_signal {
-			return true
-		}
-	}
-	return false
+// kind_of_field is what the field `name` is, or none if there is no such field.
+fn (c &Component) kind_of_field(name string) ?FieldKind {
+	f := c.field(name)?
+	return f.kind
+}
+
+// is_cell reports whether `name` is a field that a value is read from: a signal or a prop.
+fn (c &Component) is_cell(name string) bool {
+	kind := c.kind_of_field(name) or { return false }
+	return kind in [.signal, .prop]
 }
 
 fn (c &Component) is_field(name string) bool {
-	for f in c.fields {
-		if f.name == name {
-			return true
-		}
-	}
-	return false
+	return c.field(name) != none
 }
 
 // resolves_ref reports whether a template reference (`{{ name }}`) names a field
@@ -179,15 +168,18 @@ pub fn (c &Component) resolves_handler(name string) bool {
 
 // check_node walks the AST validating that every reactive expression resolves
 // in the component's scope, and is of a type that can be where it is (see check.v).
-// `outer` has the variables of the @for blocks around the node. Props
-// and events FORWARDED to child components are not checked here — they resolve
-// against the child's struct (a cross-component concern, see COMPONENTS.md).
+// `outer` has the variables of the @for blocks around the node. What a tag gives to a child
+// component is of this scope too; what it is given to is checked where the code is
+// generated (see child.v).
 fn (c &Component) check_node(node ast.Node, outer Scope) ! {
+	if node.kind == .element && node.tag in c.known {
+		return c.wrong(node.pos, '<${node.tag}> is HTML, in capitals too, so the component ${node.tag} needs another name')
+	}
 	mut scope := outer
 	if e := node.each {
 		c.check_expr(node, e.source_expr, outer, false)! // source resolves in outer scope
 		for v in [e.index_name, e.item_name].filter(it != '') {
-			if !bind.can_be_variable(v) || v in ['runtime', 'ctxp'] {
+			if !bind.can_be_variable(v) || v in ['runtime', 'vcsr', 'ctxp', c.mod] {
 				return c.wrong(node.pos, '@for over `${e.source_expr}`: the generated code cannot have a variable called `${v}`')
 			}
 		}
@@ -195,7 +187,7 @@ fn (c &Component) check_node(node ast.Node, outer Scope) ! {
 			return c.wrong(node.pos, '@for over `${e.source_expr}`: the index and the item are both called `${e.item_name}`')
 		}
 		source := c.source_of(e.source_expr, outer) or { return c.wrong(node.pos, err.msg()) }
-		scope = c.inside(outer, e.item_name, e.index_name, source.typ) or {
+		scope = c.inside(outer, e.item_name, e.index_name, source) or {
 			return c.wrong(node.pos, err.msg())
 		}
 		if e.key_expr != '' {
@@ -205,33 +197,30 @@ fn (c &Component) check_node(node ast.Node, outer Scope) ! {
 	if cd := node.cond {
 		c.check_condition(node, if node.is_else { '@else-if' } else { '@if' }, cd.expr, scope)!
 	}
-	match node.kind {
-		.interpolation {
-			c.check_value(node, '', node.expr, scope)!
-		}
-		.element {
-			for ev in node.events {
-				c.check_expr(node, ev.handler_expr, scope, true)!
-				c.check_handler(node, ev, scope)!
-			}
-			for ab in node.attr_bindings {
-				if slots.is_flag(node, ab.name) {
-					c.check_condition(node, ':${ab.name}', ab.expr, scope)!
-				} else {
-					c.check_value(node, ':${ab.name}', ab.expr, scope)!
-				}
-			}
-			if b := node.binding {
-				c.check_expr(node, b.target_expr, scope, false)!
-				c.check_bind(node, b.target_expr, scope)!
-			}
-			for cb in node.class_bindings {
-				c.check_condition(node, 'class:${cb.name}', cb.expr, scope)!
-			}
-		}
-		else {} // .text: nothing; .component: forwarded refs resolved later
+	if node.kind == .interpolation {
+		c.check_value(node, '', node.expr, scope)!
 	}
-
+	for ev in node.events {
+		c.check_expr(node, ev.handler_expr, scope, true)!
+		c.check_handler(node, ev, scope)!
+	}
+	for ab in node.attr_bindings {
+		if slots.is_flag(node, ab.name) {
+			c.check_condition(node, ':${ab.name}', ab.expr, scope)!
+		} else {
+			c.check_value(node, ':${ab.name}', ab.expr, scope)!
+		}
+	}
+	for p in node.props {
+		c.check_expr(node, p.expr, scope, false)!
+	}
+	if b := node.binding {
+		c.check_expr(node, b.target_expr, scope, false)!
+		c.check_bind(node, b.target_expr, scope)!
+	}
+	for cb in node.class_bindings {
+		c.check_condition(node, 'class:${cb.name}', cb.expr, scope)!
+	}
 	for child in node.children {
 		c.check_node(child, scope)!
 	}
@@ -249,11 +238,14 @@ fn (c &Component) check_expr(node ast.Node, expr string, scope Scope, is_handler
 		if scope.loop_of(id) != none || c.resolves_ref(id) || (id == bind.event_name && is_handler) {
 			continue
 		}
-		if id == bind.event_name {
-			return c.wrong(node.pos, '${id}: only the handler of an event has one')
+		what := if id == bind.event_name {
+			'only the handler of an event has an ${id}'
+		} else if is_handler {
+			'unknown handler "${id}"'
+		} else {
+			'unknown reference "${id}"'
 		}
-		what := if is_handler { 'handler' } else { 'reference' }
-		return c.wrong(node.pos, 'unknown ${what} "${id}"')
+		return c.wrong(node.pos, what)
 	}
 }
 
@@ -265,25 +257,62 @@ fn (c &Component) wrong(pos int, what string) IError {
 // --- codegen: PLAIN V, no compiler builtins ---------------------------------
 
 // codegen emits `name.gen.v`: plain V implementing view()/style(), importing
-// only vcsr.runtime. Contains no `$vui`/`$css`/`$`-builtin of any kind.
+// only the vcsr runtime (and what the types of a child's props take, see child.v).
+// Contains no `$vui`/`$css`/`$`-builtin of any kind.
 pub fn (c &Component) codegen() !Generated {
-	recv := c.recv()
+	sc := c.scope_of([])
+	recv := sc.recv
 	lower := c.name.to_lower()
 	mut b := strings.new_builder(512)
 
 	b.write_string('// ${lower}.gen.v — GENERATED by vcsr. Do not edit.\n')
 	b.write_string('// Plain V; imports only the vcsr runtime (no compiler builtins).\n')
-	b.write_string('module main\n\n')
-	b.write_string('import vcsr.runtime\n\n')
+	b.write_string('module ${c.mod}\n\n')
+	for line in c.imports() {
+		b.write_string('import ${line}\n')
+	}
+	b.write_string('\n')
 
-	sc := c.scope_of([])
-	c.emit_template(mut b, '', c.tmpl, sc)!
+	if c.tmpl.is_child() {
+		c.emit_child(mut b, '${lower}_root', c.tmpl.slots[0].child, sc)!
+	} else {
+		c.emit_template(mut b, '', c.tmpl, sc)!
+	}
+	hooks := ['on_mount', 'on_destroy'].filter(c.has_method(it))
+	mut given := hooks.map('${it}: ${lower}_${it}')
+	for hook in hooks {
+		if c.types.takes['${c.name}.${hook}'] > 0 {
+			return error('${hook}() of ${c.name} is called by its view, which has nothing to give it: it takes no argument')
+		}
+		c.emit_fn(mut b, sc, '${lower}_${hook}', '(ctxp voidptr)', '${recv}.${hook}()')
+	}
+	// an on_destroy(), also that of a component in this one, finds the props as they were
+	// last (see vcsr.Prop.remember)
+	asked := 'on_destroy' in hooks || c.children.len > 0
+	props := if asked { c.fields.filter(it.kind == .prop) } else { []Field{} }
+	if props.len > 0 {
+		given << 'stay: ${lower}_stay'
+		c.emit_fn(mut b, sc, '${lower}_stay', '(ctxp voidptr)', props.map('${recv}.${it.in_v}.stay()').join('\n\t'))
+	}
 
 	// view(): clone the template once, wire each slot to the reactive runtime via
 	// the closure-free bind_*_ctx API, passing the receiver as the ctx pointer.
 	b.write_string('pub fn (mut ${recv} ${c.name}) view() runtime.View {\n')
-	b.write_string('\tmut ins := __${lower}_tpl.instance()\n')
-	c.emit_binds(mut b, '', c.tmpl, 'voidptr(&${recv})', sc)
+	for p in props {
+		b.write_string('\t${recv}.${p.in_v}.remember()\n')
+	}
+	if c.tmpl.is_child() {
+		b.write_string('\tmut ins := ${lower}_root_view(voidptr(&${recv})).instance()\n')
+		if c.style_src != '' {
+			b.write_string('\truntime.add_style(${recv}.style())\n')
+		}
+	} else {
+		b.write_string('\tmut ins := __${lower}_tpl.instance()\n')
+		c.emit_binds(mut b, '', c.tmpl, 'voidptr(&${recv})', sc)
+	}
+	if given.len > 0 {
+		b.write_string('\truntime.bind_hooks_ctx(mut ins, voidptr(&${recv}), ${given.join(', ')})\n')
+	}
 	b.write_string('\treturn ins.view()\n')
 	b.write_string('}\n\n')
 
@@ -307,6 +336,9 @@ pub fn (c &Component) codegen() !Generated {
 // that take the component, or the row of the @for the template is in, as a
 // `voidptr` ctx (see scope.v).
 fn (c &Component) emit_template(mut b strings.Builder, id string, ct slots.CompiledTemplate, sc Scope) ! {
+	if ct.is_child() {
+		return // the row is the child's view, with the child's template
+	}
 	b.write_string('const __${c.name.to_lower()}_${id}tpl = runtime.Template{\n')
 	b.write_string("\thtml:  '${esc(ct.html)}'\n")
 	b.write_string('\tslots: [\n')
@@ -340,6 +372,7 @@ fn (c &Component) emit_template(mut b strings.Builder, id string, ct slots.Compi
 		match s.kind {
 			.cond { c.emit_if(mut b, id, i, s, sc)! }
 			.list { c.emit_list(mut b, id, i, s, sc)! }
+			.child { c.emit_child(mut b, '${c.name.to_lower()}_${id}slot${i}', s.child, sc)! }
 			else { c.emit_slot_helper(mut b, id, i, s, sc) }
 		}
 	}
@@ -375,15 +408,16 @@ fn (c &Component) emit_binds(mut b strings.Builder, id string, ct slots.Compiled
 				b.write_string('\truntime.bind_if_ctx(mut ins, ${i}, ${ctx}, ${slot}_pick${of}, ${slot}_build${of})\n')
 			}
 			.list {
-				if renders(s.row) {
-					b.write_string('\truntime.bind_list_ctx(mut ins, ${i}, ${ctx}, ${slot}_read${of})\n')
-				}
+				b.write_string('\truntime.bind_list_ctx(mut ins, ${i}, ${ctx}, ${slot}_read${of})\n')
 			}
 			.toggle {
 				b.write_string('\truntime.bind_toggle_ctx(mut ins, ${i}, ${ctx}, ${slot}_get${of})\n')
 			}
 			.classes {
 				b.write_string('\truntime.bind_classes_ctx(mut ins, ${i}, ${ctx}, ${slot}_get${of})\n')
+			}
+			.child {
+				b.write_string('\truntime.bind_child_ctx(mut ins, ${i}, ${ctx}, ${slot}_view${of})\n')
 			}
 		}
 	}
@@ -394,7 +428,13 @@ fn (c &Component) emit_binds(mut b strings.Builder, id string, ct slots.Compiled
 // locals): the closure-free equivalent of capturing it. A helper that needs nothing
 // of it names the parameter `_`, so V has nothing unused to report.
 fn (c &Component) emit_fn(mut b strings.Builder, sc Scope, name string, sig string, body string) {
-	locals := c.locals(sc, body, 0)
+	c.emit_fn_that_reads(mut b, sc, name, sig, body, body)
+}
+
+// emit_fn_that_reads is emit_fn for a `body` that has names of its own: only `reads` is
+// looked through for those of the template.
+fn (c &Component) emit_fn_that_reads(mut b strings.Builder, sc Scope, name string, sig string, body string, reads string) {
+	locals := c.locals(sc, reads, 0)
 	uses_ctxp := locals.len > 0 || bind.tokens(body).any(it.kind == .ident && it.text == 'ctxp')
 	params := if uses_ctxp { sig } else { sig.replace('ctxp voidptr', '_ voidptr') }
 	b.write_string('fn ${name}${sc.params()}${params} {\n')
@@ -419,19 +459,13 @@ fn (c &Component) emit_slot_helper(mut b strings.Builder, id string, i int, s sl
 			c.emit_give(mut b, sc, slot, c.qualify(s.expr, true, sc))
 		}
 		.event {
-			handler := bind.code(s.handler)
-			call := if is_bare_ident(handler) && c.has_method(handler) {
-				'${sc.recv}.${handler}()'
-			} else {
-				c.qualify(handler, false, sc)
-			}
 			// what the handler asks of the event is read once, before it runs
-			event := if bind.event_name in bind.free_idents(s.handler) {
+			event := if asks_event(s.handler) {
 				'${sc.name('event')} := runtime.event()\n\t'
 			} else {
 				''
 			}
-			c.emit_fn(mut b, sc, '${slot}_evt', '(ctxp voidptr)', event + call)
+			c.emit_fn(mut b, sc, '${slot}_evt', '(ctxp voidptr)', event + c.handler(s.handler, sc))
 		}
 		.bind {
 			// the target is a signal: one of the component's, or an item's
@@ -444,7 +478,7 @@ fn (c &Component) emit_slot_helper(mut b strings.Builder, id string, i int, s sl
 		.toggle, .flag {
 			c.emit_fn(mut b, sc, '${slot}_get', '(ctxp voidptr) bool', 'return ${c.qualify(s.expr, true, sc)}')
 		}
-		.cond, .list {} // see emit_if and emit_list
+		.cond, .list, .child {} // see emit_if, emit_list and emit_child
 	}
 }
 
@@ -457,6 +491,21 @@ fn (c &Component) emit_give(mut b strings.Builder, sc Scope, slot string, value 
 	c.emit_fn(mut b, sc, '${slot}_give', '(ctxp voidptr, ${field} voidptr)', lines.join('\n\t'))
 }
 
+// handler is the statement that runs the handler `expr` of an event: a method alone is
+// called.
+fn (c &Component) handler(expr string, sc Scope) string {
+	code := bind.code(expr)
+	return if is_bare_ident(code) && c.has_method(code) {
+		'${sc.recv}.${code}()'
+	} else {
+		c.qualify(code, false, sc)
+	}
+}
+
+fn asks_event(handler string) bool {
+	return bind.event_name in bind.free_idents(handler)
+}
+
 // Branch is one branch of an @if chain: its condition ('' for @else), its row,
 // and the id of the row's template.
 struct Branch {
@@ -465,17 +514,15 @@ struct Branch {
 	id   string
 }
 
-// renders is false for a row whose element is a child component: it leaves only its
-// anchor, and nothing mounts there until child components render (roadmap 7).
-fn renders(row slots.CompiledTemplate) bool {
-	return row.html != slots.anchor_html
-}
-
 // emit_view writes the fn that builds the view of row template `id`: a branch of an
 // @if, or a row of a @for.
-fn (c &Component) emit_view(mut b strings.Builder, id string, ct slots.CompiledTemplate, sc Scope) {
+fn (c &Component) emit_view(mut b strings.Builder, id string, ct slots.CompiledTemplate, sc Scope) ! {
 	lower := c.name.to_lower()
-	ctxp := if ct.slots.any(it.kind != .list || renders(it.row)) { 'ctxp' } else { '_' } // no slot: nothing reads it
+	if ct.is_child() {
+		c.emit_child(mut b, '${lower}_${id}'.all_before_last('_'), ct.slots[0].child, sc)!
+		return
+	}
+	ctxp := if ct.slots.len > 0 { 'ctxp' } else { '_' }
 	b.write_string('fn ${lower}_${id}view${sc.params()}(${ctxp} voidptr) runtime.View {\n')
 	b.write_string('\tmut ins := __${lower}_${id}tpl.instance()\n')
 	c.emit_binds(mut b, id, ct, 'ctxp', sc)
@@ -493,27 +540,20 @@ fn (c &Component) emit_if(mut b strings.Builder, id string, i int, s slots.SlotD
 		chain << Branch{e.cond_expr, e.row, '${row_id}e${k}_'}
 	}
 	for br in chain {
-		if renders(br.row) {
-			c.emit_template(mut b, br.id, br.row, sc)!
-			c.emit_view(mut b, br.id, br.row, sc)
-		}
+		c.emit_template(mut b, br.id, br.row, sc)!
+		c.emit_view(mut b, br.id, br.row, sc)!
 	}
 
 	mut pick := []string{}
 	for n, br in chain {
-		branch := if renders(br.row) {
-			'${n}'
-		} else {
-			'-1 // a child component: nothing to show yet'
-		}
 		if br.cond == '' {
-			pick << 'return ${branch}'
+			pick << 'return ${n}'
 		} else {
 			// through a variable: V takes no `match` or `if` expression as an
 			// if's condition
 			holds := sc.name('holds${n}')
 			pick << '${holds} := ${c.qualify(br.cond, true, sc)}'
-			pick << 'if ${holds} {\n\t\treturn ${branch}\n\t}'
+			pick << 'if ${holds} {\n\t\treturn ${n}\n\t}'
 		}
 	}
 	if chain.last().cond != '' {
@@ -521,27 +561,16 @@ fn (c &Component) emit_if(mut b strings.Builder, id string, i int, s slots.SlotD
 	}
 	c.emit_fn(mut b, sc, '${lower}_${id}slot${i}_pick', '(ctxp voidptr) int', pick.join('\n\t'))
 
-	mut arms := []int{} // the branches that render, by index in the chain…
-	mut calls := []string{} // …and the call that builds each one's view
-	for n, br in chain {
-		if renders(br.row) {
-			arms << n
-			calls << '${lower}_${br.id}view${sc.params()}(ctxp)'
-		}
-	}
-	ctxp := if calls.len > 0 { 'ctxp' } else { '_' }
+	calls := chain.map('${lower}_${it.id}view${sc.params()}(ctxp)') // each builds a branch's view
 	branch := if calls.len > 1 { 'branch' } else { '_' }
-	b.write_string('fn ${lower}_${id}slot${i}_build${sc.params()}(${ctxp} voidptr, ${branch} int) runtime.View {\n')
-	if calls.len == 0 {
-		b.write_string('\treturn runtime.View{}\n')
-	} else if calls.len == 1 {
+	b.write_string('fn ${lower}_${id}slot${i}_build${sc.params()}(ctxp voidptr, ${branch} int) runtime.View {\n')
+	if calls.len == 1 {
 		b.write_string('\treturn ${calls[0]}\n')
 	} else {
 		b.write_string('\treturn match branch {\n')
-		for k in 0 .. calls.len - 1 {
-			b.write_string('\t\t${arms[k]} { ${calls[k]} }\n')
+		for n, call in calls {
+			b.write_string('\t\t${if n < calls.len - 1 { n.str() } else { 'else' }} { ${call} }\n')
 		}
-		b.write_string('\t\telse { ${calls.last()} }\n')
 		b.write_string('\t}\n')
 	}
 	b.write_string('}\n\n')
@@ -557,16 +586,13 @@ fn (c &Component) emit_if(mut b strings.Builder, id string, i int, s slots.SlotD
 // the parameter, so it cannot spell those of the loops around it either: it passes
 // their rows, only for V to find those out too.
 fn (c &Component) emit_list(mut b strings.Builder, id string, i int, s slots.SlotDesc, sc Scope) ! {
-	if !renders(s.row) {
-		return
-	}
 	lower := c.name.to_lower()
 	source := c.source_of(s.source_expr, sc)!
-	inner := c.inside(sc, s.item_name, s.index_name, source.typ)!
+	inner := c.inside(sc, s.item_name, s.index_name, source)!
 	loop := inner.loops.last()
 	row_id := '${id}r${i}_'
 	c.emit_template(mut b, row_id, s.row, inner)!
-	c.emit_view(mut b, row_id, s.row, inner)
+	c.emit_view(mut b, row_id, s.row, inner)!
 
 	slot := '${lower}_${id}slot${i}'
 	mut outer := []Loop{}
@@ -661,7 +687,7 @@ fn (c &Component) argument(value string, sc Scope, mut lines []string) string {
 // qualify rewrites a template expression's free identifiers into receiver-scoped
 // V. A signal field is the Signal (`recv.name`) only where its own API follows
 // (`name.set(…)`, `.update`, `.get`, `.peek`) or it is passed as `mut name` or
-// `&name`, and its value (`recv.name.get()`) everywhere else. A computed method is
+// `&name`, and its value (`recv.name.get()`) everywhere else; so is a prop. A computed method is
 // called in a value context (`{{ doubled }}` → `recv.doubled()`) and stays a method
 // value in a handler; inside `${}` it is always a value. A plain field becomes
 // `recv.name`, and anything else is left as is: a variable of a @for around the
@@ -682,17 +708,21 @@ fn (c &Component) qualify(expr string, value_ctx bool, sc Scope) string {
 			|| (t.kind == .keyword && t.text !in ['true', 'false', 'none'] && c.resolves_ref(t.text)
 				&& !(bind.is_soft_keyword(t.text) && bind.soft_keyword_is_syntax(toks, i)))
 		if !is_ref {
+			if t.kind == .member && (t.text == 'type' || bind.is_keyword(t.text)) {
+				out.write_string('@') // a field that is `@type` in its struct
+			}
 			out.write_string(t.text)
 			continue
 		}
 		name := t.text
+		field := c.field(name) or { Field{} }
 		if name == bind.event_name {
 			out.write_string(sc.name('event'))
 		} else if sc.loop_of(name) != none {
 			out.write_string(name)
-		} else if c.is_signal(name) {
-			signal_itself := next_is_signal_api(toks, i) || prev_is_mut_or_ref(toks, i)
-			out.write_string('${recv}.${name}' + if signal_itself { '' } else { '.get()' })
+		} else if c.is_cell(name) {
+			itself := next_is_signal_api(toks, i) || prev_is_mut_or_ref(toks, i)
+			out.write_string('${recv}.${field.in_v}' + if itself { '' } else { '.get()' })
 		} else if c.has_method(name) && !c.is_field(name) {
 			if (value_ctx || interp > 0) && !bind.next_is_call(toks, i) {
 				out.write_string('${recv}.${name}()')
@@ -700,7 +730,7 @@ fn (c &Component) qualify(expr string, value_ctx bool, sc Scope) string {
 				out.write_string('${recv}.${name}')
 			}
 		} else if c.is_field(name) {
-			out.write_string('${recv}.${name}')
+			out.write_string('${recv}.${field.in_v}')
 		} else {
 			out.write_string(name) // external symbol
 		}
@@ -767,8 +797,7 @@ pub:
 }
 
 // decide_hoist places a child component: shared across ≥2 routes → core (one
-// copy, reused cross-chunk); used by a single route → route-local. This is the
-// same usage signal that drives inline-vs-boundary (see COMPONENTS.md §4).
+// copy, reused cross-chunk); used by a single route → route-local.
 pub fn decide_hoist(input HoistInput) HoistDecision {
 	if input.used_by_routes.len >= 2 {
 		return .core
@@ -820,6 +849,7 @@ fn slot_kind_name(k slots.SlotKind) string {
 		.list { 'list' }
 		.toggle { 'toggle' }
 		.classes { 'classes' }
+		.child { 'child' }
 	}
 }
 
@@ -850,6 +880,8 @@ fn uses_comptime_builtin(ct slots.CompiledTemplate) bool {
 		mut exprs := s.text_exprs()
 		exprs << [s.expr, s.handler, s.target_expr, s.cond_expr, s.source_expr, s.key_expr]
 		exprs << s.elses.map(it.cond_expr)
+		exprs << s.child.props.map(it.expr)
+		exprs << s.child.events.map(it.handler_expr)
 		for e in exprs {
 			toks := bind.tokens(e)
 			for k := 0; k + 1 < toks.len; k++ {

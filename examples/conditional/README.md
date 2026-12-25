@@ -44,8 +44,7 @@ From [src/inbox.html](src/inbox.html):
 | the root element of a template takes no `@if` | a view needs one root: wrap it |
 | `@if` and `@for` don't go on the same element | put the condition on a wrapper, or filter the list |
 
-A child component as a branch leaves only the anchor until child components
-render ([roadmap](../../docs/ROADMAP.md) item 7).
+A branch can be a component too: see [components](../components).
 
 ## Files
 

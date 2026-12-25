@@ -69,7 +69,9 @@ fn test_the_mark_says_which_struct_is_the_component() {
 		'import vcsr\n#\n@[table: todos vcsr.Component]',
 		"import vcsr\n#\n@[Route(path: '/') vcsr.Component]",
 		"import vcsr\n#\n@[Route(methods: ['GET', 'PUT']); vcsr.Component]",
+		"import vcsr\n#\n@[Tag(kind: 'x') vcsr.Component()]",
 		'import vcsr\n#\n@[heap; if debug ?; vcsr.Component]',
+		'import vcsr\n#\n@[heap; if debug ? vcsr.Component]',
 		'import vcsr\n#\n@[heap; if debug ? && (linux || macos)\n\tvcsr.Component]',
 		'import vcsr\n#\n@[vcsr.Component]\n@[heap]',
 		'import vcsr as ui\n#\n@[ui.Component]',
@@ -100,10 +102,10 @@ fn test_another_library_s_component_is_not_the_mark() {
 		assert component_name(v) == 'List', v
 	}
 	// nor is the name of an argument, of an attribute that has a value, or of a condition
-	for group in ["Route(path: '/', component: 'list')", 'Route(component)', "component: 'list'",
-		"component('list')", 'if component ?', 'if !component ?', 'inline; if debug && component ?',
-		'inline; if debug || component ?', 'inline; if (component ?) && linux',
-		'inline, if linux && (component ?)'] {
+	for group in ["Route(path: '/', component: 'list')", "Route('/', component)", 'Route(component)',
+		"component: 'list'", "component('list')", 'if component ?', 'if !component ?',
+		'inline; if debug && component ?', 'inline; if debug || component ?',
+		'inline; if (component ?) && linux', 'inline, if linux && (component ?)'] {
 		v := 'import vcsr\n@[${group}]\nfn f() {}\nstruct Position { x int }\n@[vcsr.Component]\nstruct List { size int }'
 		assert component_name(v) == 'List', v
 	}
@@ -126,6 +128,12 @@ fn test_only_code_is_read_for_the_component() {
 		"const s = 'it\\'s'", "const s = 'a \${'b'}'", "const s = c'\${'", "const s = js'\\'\${'b'}'",
 		'#flag -DVERSION=\\"1.2', "#include <math.h> # It's C's", '#flag -I/src/*',
 		'#include "struct.h"'] {
+		assert component_name('${line}\n// ${mark}\nstruct Item { id int }\n${mark}\nstruct List { size int }') == 'List', line
+	}
+	// a keyword may touch a quote, and a backslash ends a raw string, inside `${}` too
+	for line in ["fn a() string { return'it\\'s' }", "fn a() bool { return'a'in['b'] }",
+		"fn a() { assert'a' == 'a' }", "const s = if ok {'a'}else{'b'}",
+		"const s = '\${p.replace(r'\\', '/')}'", "const s = '\${p.split(r'\\')[0]:-9s}'"] {
 		assert component_name('${line}\n// ${mark}\nstruct Item { id int }\n${mark}\nstruct List { size int }') == 'List', line
 	}
 	// a file cut short is V's to report
@@ -260,7 +268,7 @@ fn test_class_bindings_become_toggle_and_classes_slots() {
 fn test_detects_child_composition() {
 	c := analyze(
 		v:    '@[vcsr.Component]\npub struct Page {}'
-		html: '<main><Button :label="ok" @click="noop" /></main>'
+		html: '<main><Button label="ok" /></main>'
 		css:  ''
 	)!
 	assert 'Button' in c.children
@@ -396,7 +404,7 @@ fn test_no_component_tag_survives_in_the_skeleton() {
 	// the COMPONENTS.md invariant (#18): the browser never sees `<Button>`
 	c := analyze(
 		v:    '@[vcsr.Component]\npub struct Page {}'
-		html: '<main><Link to="/">Home</Link><Button :label="ok" @click="noop" /><p>x</p></main>'
+		html: '<main><Link to="/">Home</Link><Button label="ok" /><p>x</p></main>'
 	)!
 	assert c.tmpl.html == '<main><!----><!----><p>x</p></main>'
 	assert c.children == ['Link', 'Button']
@@ -695,9 +703,10 @@ fn (p &Page) is_on() Flag { return p.plain }
 
 fn test_a_handler_gives_its_method_what_it_takes() {
 	for ok in ['send', 'send()', 'log', 'key($event)', 'move(1, others.sum)', 'yes.set(true)',
-		'others.go'] {
+		'others.go()'] {
 		assert sign_up('<p @click="${ok}"></p>') == '', ok
 	}
+	assert sign_up('<p @click="others.go"></p>').starts_with('@click="others.go": this only names a method')
 	one := sign_up('<p @keydown.enter="key"></p>')
 	assert one.starts_with('@keydown="key": `key` takes an argument: write what it gets, as in key($event)'), one
 	assert sign_up('<p @click="move"></p>').contains('`move` takes 2 arguments: write what it gets, as in move(…)')
@@ -779,6 +788,7 @@ fn test_class_binding_in_any_case_keeps_the_static_class() {
 
 const shop_v = '
 import store { Post }
+import vcsr { Signal, signal }
 
 @[vcsr.Component]
 struct Shop {
@@ -1066,11 +1076,19 @@ fn test_blocks_inside_a_row() {
 
 fn test_for_errors() {
 	shop_error('<ul><li @for="type in items">x</li></ul>', '`items`', 'called `type`')
-	shop_error('<ul><li @for="runtime in items">x</li></ul>', 'called `runtime`')
+	for name in ['runtime', 'vcsr', 'main'] { // modules
+		shop_error('<ul><li @for="${name} in items">x</li></ul>', 'called `${name}`')
+	}
 	shop_error('<ul><li @for="(match, x) in items">x</li></ul>', 'called `match`')
 	for name in ['_item', 'theItem', 'Item', 'char', 'dump', 'main', 'map', 'nil', 'thread', 'uint',
 		'ctxp'] {
 		shop_error('<ul><li @for="${name} in items">x</li></ul>', 'called `${name}`')
+	}
+	if _ := analyze(
+		v:    'module shop\n' + shop_v
+		html: '<ul><li @for="shop in items">x</li></ul>'
+	) {
+		assert false, 'a variable called like the module'
 	}
 	shop_error('<ul><li @for="(x, x) in items">x</li></ul>', 'both called `x`')
 	shop_error('<ul><li @for="(k, p) in prices">x</li></ul>', '`prices` has type map[string]f64', 'array')

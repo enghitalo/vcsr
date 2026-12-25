@@ -49,6 +49,11 @@ const keywords = ['as', 'asm', 'assert', 'atomic', 'break', 'const', 'continue',
 const soft_keywords = ['type', 'bool', 'string', 'rune', 'byte', 'u8', 'u16', 'u32', 'u64', 'usize',
 	'i8', 'i16', 'int', 'i32', 'i64', 'isize', 'f32', 'f64', 'voidptr', 'it']
 
+// is_keyword reports whether `name` is V's syntax wherever it is written.
+pub fn is_keyword(name string) bool {
+	return name in keywords
+}
+
 // can_be_variable reports whether V takes `name`, an identifier, for a variable.
 pub fn can_be_variable(name string) bool {
 	return name !in keywords && name !in soft_keywords
@@ -183,6 +188,11 @@ fn lex_into(s string, from int, to int, mut out []Token) {
 				i++
 			}
 			name := s[start..i]
+			if name == 'r' && i < to && s[i] in [`'`, `"`] {
+				i = skip_quoted(s, i, to)
+				out << tok(.str, s[start..i])
+				continue
+			}
 			kind := if prev_is_dot(out) {
 				TokenKind.member
 			} else if name in keywords || name in soft_keywords {
@@ -257,7 +267,7 @@ pub fn string_end(s string, i int) int {
 }
 
 // quoted_end is the index just past the literal that starts at `i` (its quote), where a
-// `${` is just text: a rune, or a C string.
+// `${` is just text: a rune, a raw string (r'c:\') or a C string.
 pub fn quoted_end(s string, i int) int {
 	return skip_quoted(s, i, s.len)
 }
@@ -345,12 +355,13 @@ fn format_spec_start(s string, from int, to int) int {
 }
 
 // skip_quoted returns the index just past the string or rune literal starting
-// at `i` (its quote), honouring backslash escapes.
+// at `i` (its quote). A backslash escapes what comes after it, but not in r'c:\'.
 fn skip_quoted(s string, i int, to int) int {
 	q := s[i]
+	is_raw := i > 0 && s[i - 1] == `r`
 	mut j := i + 1
 	for j < to && s[j] != q {
-		if s[j] == `\\` {
+		if s[j] == `\\` && !is_raw {
 			j++
 		}
 		j++

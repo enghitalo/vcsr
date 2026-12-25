@@ -117,6 +117,7 @@ pub fn plan(ct CompiledTemplate) !BindingPlan {
 					writes_dom: .attribute
 				}
 			}
+			.child {} // its props and events are the child's to bind
 			.list {
 				bp.bindings << Binding{
 					kind:     .keyed_list

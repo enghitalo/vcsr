@@ -62,7 +62,11 @@ pub fn (mut a App) render(mut c Component) {
 	if mut old := a.view {
 		old.dispose()
 	}
-	a.view = c.view()
+	mut v := c.view()
+	a.view = v
+	if a.mounted {
+		v.own.enter()
+	}
 }
 
 // mount attaches the rendered view to the host element. On wasm it appends the
@@ -82,6 +86,9 @@ pub fn (mut a App) mount() {
 	host.release()
 	sel.release()
 	a.mounted = true
+	if mut v := a.view {
+		v.own.enter()
+	}
 }
 
 // unmount disposes the view's effects (detaching them from every signal) and

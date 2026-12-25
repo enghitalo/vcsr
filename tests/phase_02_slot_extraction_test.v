@@ -246,24 +246,36 @@ fn test_entities_in_text_slot_parts_are_decoded() {
 
 fn test_components_leave_a_mount_anchor_not_their_tag() {
 	// #18 + docs/COMPONENTS.md: a component tag never reaches the browser's
-	// parser (`<Link>` would become a void <link>); until child components
-	// render (roadmap 7) it leaves an anchor, and its content no slots
+	// parser (`<Link>` would become a void <link>); it leaves an anchor, where the
+	// child's view goes, and its content no slots
 	ct := compile('<nav><Link to="/a"><b>{{ x }}</b></Link><i>{{ y }}</i><Input/></nav>')
 	assert ct.html == '<nav><!----><i></i><!----></nav>'
-	assert ct.slots.len == 1 && ct.slots[0].path == [0] && ct.slots[0].parts[0].text == 'y'
+	assert ct.slots.map(it.kind) == [.child, .text, .child]
+	assert ct.slots.map(it.anchor) == [0, -1, 1]
+	assert ct.slots.map(it.child.tag) == ['Link', '', 'Input']
+	assert ct.slots[1].path == [0] && ct.slots[1].parts[0].text == 'y'
 	// the anchor counts: a later anchored slot in the same container shifts
 	ct2 := compile('<p><Badge/>{{ a }}<b>!</b></p>')
 	assert ct2.html == '<p><!----><!----><b>!</b></p>'
-	assert ct2.slots[0].anchor == 1
+	assert ct2.slots[1].anchor == 1
 }
 
-fn test_a_component_root_is_an_error() {
-	tree := parser.parse_template('<Card><p>x</p></Card>') or { panic(err) }
-	slots.compile(tree) or {
-		assert err.msg().contains('<Card>') && err.msg().contains('root')
-		return
+fn test_a_component_can_be_all_of_a_template() {
+	ct := compile('<Card :title="title" />')
+	assert ct.is_child() && ct.html == '<!---->'
+	assert ct.slots.len == 1 && ct.slots[0].kind == .child
+	assert ct.slots[0].child.tag == 'Card' && ct.slots[0].child.props[0].expr == 'title'
+	assert !compile('<div><Card /></div>').is_child()
+}
+
+// a component can be a part of a picture: the browser reads its markup inside an <svg>
+fn test_a_root_that_is_only_found_in_svg_is_parsed_there() {
+	ct := compile('<g :fill="color"><circle r="4"/><linearGradient id="x"/></g>')
+	assert ct.html == '<g><circle r="4"></circle><linearGradient id="x"></linearGradient></g>'
+	assert ct.wrap == 'svg'
+	for html in ['<svg><circle r="4"/></svg>', '<a href="/">x</a>', '<title>x</title>', '<Line />'] {
+		assert compile(html).wrap == '', html
 	}
-	assert false, 'expected an error for a component root'
 }
 
 fn test_text_slot_parts_decode_every_html5_reference() {

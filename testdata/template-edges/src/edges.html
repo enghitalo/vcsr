@@ -39,10 +39,6 @@
   <!-- #33: the space a dropped comment leaves is kept -->
   <span class="ws"><!-- c --> <b>b</b></span>
 
-  <!-- #18: a component named like an HTML tag is not that tag; it leaves a
-       mount anchor until child components render (roadmap 7) -->
-  <nav class="comp"><Link to="/">Home</Link><b>after</b></nav>
-
   <!-- second review: HTML in capitals is HTML; <textarea>/<style> bodies are
        text a template may interpolate; @bind writes before @input runs; a
        method named like a keyword, with ${x.get()}; a range @for; U+FEFF -->
@@ -63,11 +59,9 @@
   <svg class="pic" viewBox="0 0 10 10"><circle @if="open" cx="5" cy="5" :r="n / 100"></circle><linearGradient @else gradientUnits="userSpaceOnUse"></linearGradient></svg>
 
   <!-- a condition guards its row: `items[0]` never runs on an empty list, also
-       after a write to `first` made the @if read both signals again; a child
-       component as a branch leaves only the anchor until roadmap 7 -->
+       after a write to `first` made the @if read both signals again -->
   <p class="guard"><b @if="first != '' && items.len > 0">{{ items[0] }}</b></p>
   <button class="clear" @click="items.set([]string{})">clear</button>
-  <p class="mixed"><Link @if="open" to="/">Home</Link><b @else>closed</b></p>
 
   <!-- an <option> that comes and goes in a bound <select>; HTML inside an SVG
        <desc>; the same markup as an SVG row and as an HTML row; `match` and `if`

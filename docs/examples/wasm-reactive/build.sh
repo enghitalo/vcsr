@@ -18,10 +18,10 @@ v -arch wasm32 -d no_backtrace -d no_getpid -d no_gettid -d no_segfault_handler 
 
 # 2) C -> wasm. Reactor model (exports _initialize); export all (V marks exports
 #    visibility=default); strip; emulate mman/signal libc bits.
-#    -I wasi_compat + data/stack above 64 KiB: see runtime/wasi_compat/README.md.
+#    -I wasi_compat + a stack above 64 KiB: see runtime/wasi_compat/README.md.
 "$WASI_SDK/bin/clang" --sysroot="$WASI_SDK/share/wasi-sysroot" --target=wasm32-wasip1 \
   -mexec-model=reactor -Wl,--no-entry -Wl,--export-all -Wl,--strip-all \
-  -Wl,--no-stack-first -Wl,--global-base=65536 \
+  -Wl,--stack-first -Wl,-z,stack-size=1114112 \
   -I "$REPO/runtime/wasi_compat" \
   -D_WASI_EMULATED_MMAN -lwasi-emulated-mman \
   -D_WASI_EMULATED_SIGNAL -lwasi-emulated-signal \

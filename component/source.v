@@ -45,34 +45,138 @@ fn blank(mut code []u8, from int, to int) {
 }
 
 // literal_end is the index just past the string or rune whose quote is at `i`, or none if a
-// quote is missing. V has no name right before a string but for its prefix, and none right
-// after it: there, this is the wrong quote, or an apostrophe in a comment.
+// quote is missing. The word that touches a string can be its prefix or a keyword of V's
+// (`return'x'`, `'x'in list`). With any other, this is the wrong quote, or an apostrophe in a
+// comment.
 fn literal_end(src string, i int) ?int {
 	mut from := i
 	for from > 0 && bind.is_ident_part(src[from - 1]) {
 		from--
 	}
-	end := match src[from..i] {
-		'', 'js' { bind.string_end(src, i) }
-		'r' { index_of(src, src[i..i + 1], i + 1) + 1 } // r'c:\' has no escapes
-		'c' { bind.quoted_end(src, i) } // c'${' has no interpolation
-		else { return none }
-	}
-	if end < i + 2 || src[end - 1] != src[i] || (end < src.len && bind.is_ident_part(src[end])) {
+	before := src[from..i]
+	end := if before in ['r', 'c'] {
+		bind.quoted_end(src, i)
+	} else if before in ['', 'js'] || bind.is_keyword(before) {
+		bind.string_end(src, i)
+	} else {
 		return none
 	}
-	return end
+	if end < i + 2 || src[end - 1] != src[i] {
+		return none
+	}
+	mut to := end
+	for to < src.len && bind.is_ident_part(src[to]) {
+		to++
+	}
+	return if to == end || bind.is_keyword(src[end..to]) { end } else { none }
+}
+
+// Import is an `import` of a logic file.
+struct Import {
+	path  string   // the module: `app.store` (vcsr is `vcsr` wherever it is installed)
+	alias string   // what the file calls it: `store`, or the name after `as`
+	names []string // what it takes out of it by name: `import app.store { Post }`
+}
+
+fn parse_imports(code string) []Import {
+	mut out := []Import{}
+	toks := bind.tokens(code).filter(it.kind != .space).map(it.text)
+	for i := 0; i + 1 < toks.len; i++ {
+		if toks[i] != 'import' {
+			continue
+		}
+		i++
+		mut path := toks[i]
+		for i + 2 < toks.len && toks[i + 1] == '.' {
+			path += '.' + toks[i + 2]
+			i += 2
+		}
+		mut alias := path.all_after_last('.')
+		if i + 2 < toks.len && toks[i + 1] == 'as' {
+			alias = toks[i + 2]
+			i += 2
+		}
+		mut names := []string{}
+		if i + 1 < toks.len && toks[i + 1] == '{' {
+			for i + 1 < toks.len && toks[i] != '}' {
+				i++
+				names << toks[i]
+			}
+		}
+		out << Import{
+			path:  if path.ends_with('.vcsr') { 'vcsr' } else { path }
+			alias: alias
+			names: names
+		}
+	}
+	return out
+}
+
+// module_of is the module the file is in, which only attributes may go before.
+fn module_of(code string) string {
+	mut rest := code.trim_space()
+	for rest.starts_with('@[') {
+		rest = rest.all_after_first(']').trim_space()
+	}
+	words := rest.all_before('\n').fields()
+	return if words.len > 1 && words[0] == 'module' { words[1] } else { 'main' }
+}
+
+// type_parts is a type cut into its names, each with its module (`app.store.Post`), and
+// what is around them.
+fn type_parts(typ string) []string {
+	mut out := []string{}
+	mut room := false // before this token. V takes `& vcsr . Signal [int]` too
+	for t in bind.tokens(typ) {
+		if t.kind == .space {
+			room = out.len > 0
+			continue
+		}
+		last := if out.len > 0 { out.last() } else { '' }
+		if last != '' && (t.text == '.' || last.ends_with('.')) {
+			out[out.len - 1] += t.text
+		} else {
+			if room && last != '&' && !(t.text == '[' && last.contains('.')) {
+				out << ' '
+			}
+			out << t.text
+		}
+		room = false
+	}
+	return out
+}
+
+// in_full is a type of the file with the names of other modules written in full:
+// `st.Post`, or a `Post` that it imports by name, is `app.store.Post`.
+fn in_full(typ string, imports []Import) string {
+	mut out := ''
+	for part in type_parts(typ) {
+		mut name := part
+		for i in imports {
+			if part.all_before('.') == i.alias && part.contains('.') {
+				name = '${i.path}.${part.all_after('.')}'
+			} else if part in i.names && part.is_identifier() {
+				name = '${i.path}.${part}'
+			}
+		}
+		out += name
+	}
+	return out
 }
 
 // component_mark is where the attribute that marks the component's struct starts
 // in the code (0 if there is none): `@[vcsr.Component]`, alone or beside others
-// (`@[vcsr.Component; heap]`).
-fn component_mark(code string) int {
-	names := mark_names(code)
-	for at := index_of(code, '@[', 0); at >= 0; at = index_of(code, '@[', at + 2) {
-		if attributes(code[at + 2..closing(code, at + 1)]).any(it in names) {
+// (`@[vcsr.Component; heap]`). Another library may have a `Component` attribute too, so
+// it takes the whole name. `component` is how the mark was written before V refused
+// attributes that nothing declares.
+fn component_mark(code string, imports []Import) int {
+	mut at := index_of(code, '@[', 0)
+	for at >= 0 {
+		end := closing(code, at + 1)
+		if attributes(code[at + 2..end]).any(in_full(it, imports) in ['component', 'vcsr.Component']) {
 			return at
 		}
+		at = index_of(code, '@[', end)
 	}
 	return 0
 }
@@ -136,38 +240,4 @@ fn token_at(toks []bind.Token, text string, i int) int {
 		}
 	}
 	return toks.len
-}
-
-// mark_names are the names that the file's imports give the mark. Another
-// library may have a `Component` attribute too, so it takes more than the last
-// part of the name. `component` is how the mark was written before V refused
-// attributes that nothing declares.
-fn mark_names(code string) []string {
-	mut names := ['component', 'vcsr.Component']
-	toks := bind.tokens(code).filter(it.kind != .space).map(it.text)
-	for i := 0; i + 1 < toks.len; i++ {
-		if toks[i] != 'import' {
-			continue
-		}
-		i++
-		for i + 2 < toks.len && toks[i + 1] == '.' {
-			i += 2
-		}
-		if toks[i] != 'vcsr' {
-			continue
-		}
-		if i + 2 < toks.len && toks[i + 1] == 'as' {
-			names << toks[i + 2] + '.Component'
-			i += 2
-		}
-		if i + 1 < toks.len && toks[i + 1] == '{' {
-			for i + 1 < toks.len && toks[i] != '}' {
-				i++
-				if toks[i] == 'Component' {
-					names << 'Component'
-				}
-			}
-		}
-	}
-	return names
 }

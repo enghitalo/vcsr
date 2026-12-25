@@ -47,16 +47,6 @@ fn test_a_condition_guards_its_row() {
 	assert dom.text('.guard b') == 'c'
 }
 
-fn test_a_component_branch_leaves_only_the_anchor() {
-	mut e := Edges{}
-	dom := e.view()
-	assert dom.html().contains('<p class="mixed"><!----></p>')
-	e.toggle()
-	assert dom.html().contains('<p class="mixed"><b>closed</b><!----></p>')
-	e.toggle()
-	assert dom.html().contains('<p class="mixed"><!----></p>')
-}
-
 fn test_match_and_if_expressions_are_conditions() {
 	mut e := Edges{}
 	dom := e.view()

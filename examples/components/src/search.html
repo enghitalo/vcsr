@@ -1,0 +1,4 @@
+<div class="search">
+  <input type="search" :placeholder="label" :aria-label="label" @bind="text">
+  <button @if="text != ''" class="clear" aria-label="Clear" @click="text.set('')">×</button>
+</div>

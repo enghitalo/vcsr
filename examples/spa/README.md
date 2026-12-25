@@ -3,11 +3,10 @@
 A production-shaped single-page app exercising the full feature set, and the
 code-splitting story from [docs/DESIGN.md](../../docs/DESIGN.md).
 
-> This is the **target-dialect** illustration: it uses the full template surface
-> (mixed text + interpolation, `@for`/`@bind`/`@if`, expression handlers, child
-> props). The implemented parser/slots support a subset today — the
-> [counter](../counter) example is the one that runs end-to-end through the
-> current pipeline. The router/chunk plan this app relies on *is* implemented
+> This is the **target-dialect** illustration: it uses a router (`@link`), a lazy
+> chunk, `fetch` and components of other directories, which are still on the
+> [roadmap](../../docs/ROADMAP.md). The [other examples](../README.md) are what runs
+> today, end to end. The router/chunk plan this app relies on *is* implemented
 > (phase 06): `router.plan(...)` produces exactly the core/lazy split below.
 >
 > **`vcsr build` does not apply here.** Bundling needs a browser-ABI `core.wasm`,

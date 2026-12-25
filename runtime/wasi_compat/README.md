@@ -17,9 +17,9 @@ fixed set of POSIX headers on every non-Windows target, and wasi-libc
 emulation libraries instead (`-D_WASI_EMULATED_{MMAN,SIGNAL,PROCESS_CLOCKS}` +
 `-lwasi-emulated-*`).
 
-The link also passes `-Wl,--no-stack-first -Wl,--global-base=65536`: V's
+The link also passes `-Wl,--stack-first -Wl,-z,stack-size=1114112`. V's
 `vmemcpy`/`vmemmove`/`vmemset`/`vmemcmp` treat any pointer `<= 0xFFFF` as null
-and silently do nothing, but on wasm32 the default layout puts the shadow stack
-in the first 64 KiB — so every array literal (copied from a stack temporary)
-came out zeroed. Starting static data at 64 KiB, with the stack after it, keeps
-every address above that threshold.
+and silently do nothing, but the default stack of wasm-ld is the first 64 KiB, so every
+array literal (copied from a stack temporary) came out zeroed. This one has 1 MiB above
+that threshold, and the static data comes after it. A stack that overflows runs out of
+the memory's start, which stops the module; behind the data, it would write over it.
