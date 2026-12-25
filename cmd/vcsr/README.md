@@ -3,18 +3,11 @@
 The command-line front door to the compiler, whose parts are libraries: this binary wires
 them into the commands below.
 
-## Build & install
+## Install
 
-`vcsr` imports `vcsr.*` and (for `serve`) `enghitalo.vanilla.server`/`.static_assets`,
-so both the `vcsr` and `vanilla` modules must be on V's module path:
-
-```sh
-ln -s "$PWD" ~/.vmodules/vcsr               # import vcsr.*
-v install enghitalo.vanilla                 # for `serve` (vanilla.server)
-
-make install        # build + install to ~/.local/bin/vcsr (override PREFIX=)
-make build          # just build in place → cmd/vcsr/vcsr
-```
+`make install` in the folder of vcsr puts it in `~/.local/bin` (or `PREFIX=`): what it needs is
+in the [README](../../README.md#install). `make build` leaves it in `cmd/vcsr/vcsr`. An app is
+compiled with the V that vcsr was built with, and with the sources that are in that folder.
 
 Once installed, keep it current straight from the CLI:
 

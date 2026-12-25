@@ -1,6 +1,5 @@
-<!-- Counter template. Identifiers resolve in the Counter struct's scope:
-     {{ count }} reads the `count` signal; {{ doubled }} calls the `doubled`
-     method; @click="inc" binds the `inc` method. Parsed by vcsr (not V). -->
+<!-- The names are those of the Counter struct: `count` is its signal, `doubled` and `inc`
+     are methods. -->
 <main class="counter">
   <h1>{{ count }}</h1>
   <p class="muted">double <span>{{ doubled }}</span></p>

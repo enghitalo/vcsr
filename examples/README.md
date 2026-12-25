@@ -38,20 +38,9 @@ screenshot in its README taken by
 
 ## The shape of every app
 
-A component is a **file triplet** sharing a basename (see
-[docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md)):
-
-- `name.v` — logic: a `@[vcsr.Component]` struct, its signal fields, event handlers
-  and computed methods. **No `view()`/`style()`**: vcsr generates those.
-- `name.html` — the template in vcsr's dialect. What works today is listed in
-  [docs/REVIEW-2026-10.md](../docs/REVIEW-2026-10.md#what-renders-today).
-- `name.css` — plain CSS, scoped to the component and added to the page by
-  its first view (see [styling](styling)).
-
-vcsr parses the `.html`/`.css` with its own parsers (**no V compiler changes**)
-and emits `name.gen.v`: plain V implementing `view()`/`style()`, which stock `v`
-compiles. Reactivity is fine-grained signals: a write updates only the slot
-nodes that read it.
+Its `src/` has the components, each a `name.v`, a `name.html` and, if it has styles, a
+`name.css`. [docs/COMPONENTS.md](../docs/COMPONENTS.md) says what goes in them, and
+[docs/STATUS.md](../docs/STATUS.md) what works.
 
 An example's `index.html` is its page: vcsr writes a plain one for an app that has none. What
 starts the app is not there, because vcsr writes that too, except in [styling](styling),

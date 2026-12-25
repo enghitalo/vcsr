@@ -1,33 +1,94 @@
-# Components
+# Components and templates
 
-How components are declared, used, put together and compiled in vcsr, and what that costs.
-Read alongside [ARCHITECTURE.md](ARCHITECTURE.md) (the file triplet, and the plain V it
-becomes) and [DESIGN.md](DESIGN.md) (the clone-and-patch render model).
+The guide: how a component is written, what its template can say, and how components are put
+together. Each part has an example to open: [counter](../examples/counter) is the smallest,
+and [components](../examples/components) shows sections 3 to 7. What works, and where that is
+checked, is in [STATUS.md](STATUS.md); how it all works, in [ARCHITECTURE.md](ARCHITECTURE.md).
 
-> Status: what is here works, natively and in the browser.
-> [examples/components](../examples/components) shows it, and
-> [testdata/component-edges](../testdata/component-edges) has the edge cases. What is not
-> there yet is in [§8](#8-not-there-yet).
+## 1. A component is three files
 
-## 1. A component is a file triplet
-
-A component is a `@[vcsr.Component]` struct plus its co-located template and styles,
-sharing a basename:
+They have the same name, and are in the `src/` of an app:
 
 ```
-counter/
-├── counter.v      # logic: the struct, signal fields, handlers, lifecycle hooks
-├── counter.html   # template (vcsr dialect)
-└── counter.css    # scoped styles (optional)
+counter/src/
+├── counter.v      # what it knows and does: a struct, its fields and methods
+├── counter.html   # what it shows
+└── counter.css    # how it looks (optional): plain CSS, for the elements of this template alone
 ```
 
-`counter.v` holds **only logic**: vcsr generates `view()`/`style()` into
-`counter.gen.v`. See [ARCHITECTURE.md](ARCHITECTURE.md).
+```v
+module main
 
-## 2. Referencing a component: PascalCase = the struct name
+import vcsr { Signal, signal }
 
-A component is used in a template by a **PascalCase tag equal to its struct
-name**, a 1:1 mapping with no prefix or kebab-case transform to remember:
+@[vcsr.Component]
+struct Counter {
+mut:
+	count &Signal[int] = signal(0)
+}
+
+fn (mut c Counter) inc() {
+	c.count.set(c.count.get() + 1)
+}
+
+fn (c &Counter) doubled() int {
+	return c.count.get() * 2
+}
+```
+
+```html
+<main class="counter">
+  <h1>{{ count }}</h1>
+  <p>double {{ doubled }}</p>
+  <button @click="inc">+1</button>
+</main>
+```
+
+A **signal** is a value that says when it changes. `get()` in a template, or in what a
+template calls, makes that part of the page follow it, and `set()` runs all that does. A
+method with no arguments, like `doubled`, is a value of the template too: there is nothing to
+declare for one that is computed. A plain field is a value that does not change.
+
+There is no `view()` to write: vcsr makes it, in `counter.gen.v`, which is V to read and to
+debug but not to change.
+
+`@[vcsr.Component]` says which struct of the file is the component. The V can use the rest of
+the V in `src/`, in other files and in modules, and `counter_test.v` can test it with no
+browser (see [examples/counter](../examples/counter/src/counter_test.v)).
+
+## 2. What a template can say
+
+| | |
+|---|---|
+| Text | `{{ expr }}`, any V expression, anywhere in a text |
+| Attribute | `:href="url"`; one that is there or not takes a bool: `:disabled="!ready"` |
+| Class | `class:done="item.done"`; `:class="…"` adds to a `class` that is written |
+| Event | `@click="inc"`, `@click="rate(id, 5)"`, `@click="count.set(0)"`; `$event` is what happened (a `vcsr.DomEvent`) |
+| Its modifiers | `@submit.prevent`, `.stop`, `.once`, `.self`; keys: `@keydown.enter`, `@click.ctrl` |
+| Form field | `@bind="signal"`: both ways, in the type of the signal (string, number, bool, enum) |
+| Condition | `@if="cond"`, then `@else-if="cond"` and `@else` on the elements after it |
+| List | `@for="item in items"`, or `@for="(i, item) in items"`, with a `:key="item.id"` that tells the rows apart |
+| Component | `<Stars label="Quality" :value="track.stars" @rated="rate(track.id, $event)" />` |
+| Page of the address | `<Routes />`, by the routes in `app.json` (see [router](../examples/router)) |
+
+Names are those of the component: `count` is its field, `inc` its method, and the item of a
+list the variable of its `@for`. In a value a signal stands for what is in it: `count + 1`, and
+not `count.get() + 1`, though that is right too. One that is in something else (`task.done`,
+or the item of a list of signals) does not: there it is `task.done.get()`.
+
+What is there of each, with an example of its own: [text](../examples/template-basics),
+[classes and styles](../examples/styling), [conditions](../examples/conditional),
+[lists](../examples/todo), [events and forms](../examples/forms).
+
+A mistake is an error of the build, with the line of the template. vcsr says what it can tell
+from the V file of the component: a name that is no field or method, a `@bind` to what is not
+a signal, a condition that is not a bool, a handler that needs arguments. Where it cannot tell
+a type (the struct is in another file, or the expression is a longer one), V does, when it
+compiles the generated file.
+
+## 3. Using a component
+
+The name of its struct is its tag:
 
 ```html
 <!-- home.html -->
@@ -38,27 +99,14 @@ name**, a 1:1 mapping with no prefix or kebab-case transform to remember:
 ```
 
 `<Button>` is `struct Button`, `<UserCard>` is `struct UserCard`. The components of a
-directory can use each other: `vcsr gen src` (and `vcsr wasm src`) reads every triplet in
-it, then generates each one knowing the others.
+folder can use each other.
 
-The parser tells a component from an element by the **leading-uppercase rule**
-(`parser.is_component_name`): `<Button>` is a component, `<button>` an element. A name that
-is all HTML in capitals too, like `<H1>` or `<A>`, stays HTML, so a component cannot be
-called that, and vcsr says so.
+A tag that starts with a capital is a component: `<Button>` is one, and `<button>` an element.
+What is HTML in capitals too, like `<H1>` or `<A>`, stays HTML, so a component cannot be
+called that, and vcsr says so. The browser never sees such a tag: a component is on the page
+as its elements, with a comment (`<!---->`) after them.
 
-### The invariant that makes PascalCase safe
-
-HTML is case-insensitive: a browser's HTML parser lowercases tag names, so
-`<Button>` would become `<button>` (a real element, a silent collision). vcsr
-avoids this by a hard rule:
-
-> **A component tag is resolved at compile time and never appears in the static
-> skeleton handed to the browser's `<template>` parser.**
-
-What the skeleton has there is an anchor, a `<!---->`, and the view of the component goes
-before it. Because the browser never sees `<Button>`, the case-folding footgun cannot fire.
-
-## 3. Props and events
+## 4. Props and events
 
 What a component takes are the fields of its struct, and the type of a field says how it
 is given:
@@ -134,7 +182,7 @@ It is the same signal everywhere: what one component writes, the others show, an
 between them have nothing to pass on. The recipes with a star in
 [examples/router](../examples/router) are kept like this.
 
-## 4. Composition: each component is a view of its own
+## 5. Each component is a view of its own
 
 A component keeps its own `<template>`, registered once, and its own generated `view()`.
 Making the view of whoever uses it makes the component too, and puts it before its anchor.
@@ -157,9 +205,8 @@ Making the view of whoever uses it makes the component too, and puts it before i
 
 ### Why it is not merged into the parent
 
-The first design of vcsr had the template of a component that is used once merged into that
-of its parent, to save a clone. This is what there is to save, measured in Chrome on what
-`vcsr wasm` builds: a `<span>` with a text, an attribute and a listener, written out in the
+The template of a component that is used once could be merged into that of its parent, to save
+a clone. This is what there is to save, measured in Chrome: a `<span>` with a text, an attribute and a listener, written out in the
 parent and as a component.
 
 | | written out | as a component | per component |
@@ -174,7 +221,7 @@ A page would need some 200 components that are used once to be ready a milliseco
 earlier. The price would be their markup and code again in each place, and a second way to
 do props, state, hooks and styles that has to act just like the first. So vcsr has one way.
 
-## 5. Cost model
+## 6. What it costs
 
 Creation cost is the number of crossings from wasm to the browser:
 
@@ -190,7 +237,7 @@ slot that shows it, and nothing in between runs. This is the difference to a vir
 which renders the components again and compares, and to writing `innerHTML`, which parses
 again and loses the focus, the selection and what is typed.
 
-## 6. Lifecycle
+## 7. Its life
 
 | Hook | When |
 |---|---|
@@ -214,7 +261,7 @@ again and loses the focus, the selection and what is typed.
 The page has to be mounted: `runtime.mount_view(view, '#app')`. A native test that only
 looks at `view()` runs no hooks.
 
-## 7. What the generated code looks like
+## 8. What vcsr makes of it
 
 From [examples/components](../examples/components), for this row of the page:
 
@@ -249,12 +296,11 @@ fn playlist_r3_view(ctxp voidptr) runtime.View {
 }
 ```
 
-It is **plain V that imports only the `vcsr` runtime**, and the modules of the types it
-names: no `$`-builtins, no V compiler changes (the cardinal rule,
-[ARCHITECTURE.md](ARCHITECTURE.md)). Functions with a context, not closures: V 0.5.3 has
-none on wasm, and a newer V has few.
+It is plain V, that imports the runtime of vcsr and the modules of the types that it names.
+These are functions with a pointer to what they work on, and not closures, as those are
+[not for a page](WASM.md#closures).
 
-## 8. Not there yet
+## 9. Not there yet
 
 - **Content** (`<Card>…</Card>`): how whoever uses a component gives it markup. It will be
   a `<slot/>` in the template of the component; until then vcsr refuses it.
@@ -264,4 +310,4 @@ none on wasm, and a newer V has few.
   prop that says how it should look.
 - **Components of other directories:** a template uses those beside it.
 - **Waiting for something in a hook** (a timer, a `fetch`): V on wasm has no way to be
-  called back by the browser yet, see [WEB-API-SUPPORT.md](WEB-API-SUPPORT.md).
+  called back by the browser yet ([what that needs](WASM.md#what-is-not-there-the-rest-of-the-browser)).

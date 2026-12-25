@@ -3,8 +3,7 @@
 // The browser-real counterpart of backend_native_notd_wasm_browser.v: the same
 // DOM primitives the bindings are written over (bind.v), but the HOST owns the
 // DOM and the template. The V side holds only integer node HANDLES (in arrays)
-// and the reactive logic — NO string-keyed maps and NO V template parser, both
-// of which fail on wasm (see docs/WASM-PATHS-ANALYSIS.md §2.1). Every DOM
+// and the reactive logic (see docs/WASM.md). Every DOM
 // mutation is an imported (ptr,len)/(handle) FFI call; events come back through
 // vcsr_dispatch / vcsr_dispatch_input, which host_init hands the host as
 // function pointers (indices into the exported indirect function table, see

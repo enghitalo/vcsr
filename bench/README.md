@@ -3,7 +3,6 @@
 `parse_bench.v` measures the first two steps from a template to V: the parser and `slots`.
 
 ```sh
-ln -s "$PWD" ~/.vmodules/vcsr        # once, so `import vcsr.*` resolves
 v -prod run bench/parse_bench.v
 ```
 

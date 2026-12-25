@@ -17,7 +17,7 @@
 // (`fn [x] () {...}`): V 0.5.3 makes a closure with machine code that it writes at run
 // time, which wasm forbids, so calling one traps in the browser. A newer V has room for
 // 256 of each type there, and nothing gives one back, so a page would run out of them.
-// See docs/WASM-PATHS-ANALYSIS.md §2.1.
+// See docs/WASM.md.
 //
 // The "currently running effect" is a global stack — vcsr targets a
 // single-threaded wasm guest, so this needs `-enable-globals` (natural for the

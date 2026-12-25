@@ -19,9 +19,8 @@
 //
 //   • backend_native_notd_wasm_browser.v — default: an in-memory mock DOM, built
 //     with vcsr's own parser, serialized by html() — testable without a browser.
-//   • backend_wasm_d_wasm_browser.v      — `-d wasm_browser`: the real DOM via
-//     host FFI, holding NO string-keyed maps and not running the V parser (both
-//     of which fail on wasm — see docs/WASM-PATHS-ANALYSIS.md §2.1).
+//   • backend_wasm_d_wasm_browser.v      — `-d wasm_browser`: the real DOM, by
+//     the functions of the page (docs/WASM.md), which has the browser's own parser.
 //
 // So the generated `view()` compiles unchanged against either. Build with
 // -enable-globals (the effect stack is global).

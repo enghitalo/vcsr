@@ -1,6 +1,6 @@
 # Web API demo — how WASM reaches `fetch` and `localStorage`
 
-A runnable proof for §5 of [WASM-PATHS-ANALYSIS.md](../../WASM-PATHS-ANALYSIS.md):
+A runnable proof for [what vcsr does not have yet](../../WASM.md#what-is-not-there-the-rest-of-the-browser):
 every browser resource is reached the same way — an **imported JS function +
 marshalling through linear memory** — and the only real distinction is
 **sync vs async**.
@@ -12,7 +12,7 @@ tiny JS FFI substrate and demonstrates both:
 - **`fetch` (async, portable callback model — no JSPI):** `fetch_start` returns
   immediately; when the real fetch resolves, the host writes the body into wasm
   linear memory and calls the wasm callback back **via `__indirect_function_table`**
-  (as an event of the page calls a module of vcsr, see [WASM-ABI.md](../../WASM-ABI.md)).
+  (as an event of the page calls a module of vcsr, see [WASM.md](../../WASM.md#events)).
 
 ## Run
 

@@ -55,15 +55,17 @@ ships an example under `examples/` whose README shows a screenshot taken by
 - [x] **10. Honest manifest and tests**
   What was only modelled is gone: the link plan, the ABI checks, the chunks of routes, the
   apps with a module made by hand. `manifest.json` says what is true of each file, and
-  `make test` runs a module that V and clang compiled ([WASM-ABI.md](WASM-ABI.md)).
+  `make test` runs a module that V and clang compiled ([WASM.md](WASM.md)).
 
 ## Milestone 4 — quality
 
 - [x] **11. CI** — GitHub Actions: `v fmt -verify`, `make test`, examples built with wasi-sdk,
   browser checks in Chrome. A pull request uses the V in `.v-version`; a daily run uses the
   newest V and vanilla.
-- [ ] **12. Docs** — README quickstart; one status/feature matrix; merge the
-  overlapping docs; document the real host ABI; remove stale claims.
+- [x] **12. Docs**
+  A README to start with, one page of [what works](STATUS.md), a guide, and one document each for
+  how vcsr works, what the module and the page ask of each other, serving, and working on vcsr.
+  `make test` builds the app of the README and follows every link.
 - [ ] **13. Size** — a release of the counter is 57 KB (20 KB with brotli) since item 8,
   which exports only what the page calls; see what is in it, and what `wasm-opt` adds.
 - [ ] **14. Upstream** — report the six V v3 issues from the review (with the

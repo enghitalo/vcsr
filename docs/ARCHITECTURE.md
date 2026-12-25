@@ -1,157 +1,130 @@
-# Architecture: a standalone compiler, no V changes
+# How vcsr works, and why so
 
-A hard constraint shapes this whole project: **vcsr must not modify the V
-compiler or its repository.** That rules out language-level magic like comptime
-builtins (`$vui`, `$css`). Instead, vcsr is a **standalone source generator**
-that runs *before* `v`, with its own parsers, and emits **plain V** that the
-stock V compiler turns into WASM.
+For who works on vcsr, or wants to know what is under a page of it. To write components, see
+[COMPONENTS.md](COMPONENTS.md).
 
-```
-  your sources                vcsr (standalone)                stock toolchain
-  ────────────                ─────────────────                ───────────────
-  counter.v   (logic)   ┐
-  counter.html (template)├──▶  parse .html + .css   ──▶  counter.gen.v  ──▶  v -cc clang ──▶  *.wasm
-  counter.css (styles)  ┘     resolve refs, codegen      (plain V)            (→ WASI SDK)
-```
+## vcsr does not change V
 
-Nothing in this pipeline patches V. vcsr is "just" a code generator + a runtime
-library written in ordinary V.
+The first rule: vcsr works with the V that everybody has. It can't add a `$html(…)` to the
+language, so it is a program that runs before `v`: it reads the templates and styles with its
+own parsers, and writes plain V.
 
-> **On the compile step.** The "stock toolchain" box is `v -cc clang` feeding the
-> [WASI SDK](https://github.com/WebAssembly/wasi-sdk) (`clang --target=wasm32-wasip1`),
-> **not** `v -b wasm`. As of V `130caaf` (2026-06), the native `-b wasm` backend
-> still can't compile the runtime — `vlib/v/gen/wasm/gen.v` errors `wasm backend
-> does not support dynamic arrays`. The C→clang route compiles V's full language +
-> stdlib (with `-gc none` + a small WASI shim). What the module and the page then ask
-> of each other is in [WASM-ABI.md](WASM-ABI.md); all three V→WASM routes are
-> measured feature-by-feature in [WASM-PATHS-ANALYSIS.md](WASM-PATHS-ANALYSIS.md).
+- There is no fork to maintain: a newer V is a newer V.
+- Templates and styles are files of a language that editors know, and not strings in V.
+- What it writes (`counter.gen.v`) can be read, compared and debugged as any V.
 
-## Why not `$vui` / `$css`?
-
-Those would have to be **compiler builtins** (comptime functions baked into V),
-which means changing the V repository. We won't. So templates and styles can't
-be magic strings the compiler understands — they are **separate files** that
-*vcsr's own parsers* read, exactly the parsers the phase-01/02/05 specs describe.
-This is strictly better for the goal: the V toolchain stays untouched and
-upgradable, and the template/style languages evolve in vcsr, not in V.
-
-## Components are a file triplet (by basename)
-
-A component is up to three co-located files sharing a basename:
+## From a component to a page
 
 ```
-counter/
-├── counter.v      # @[vcsr.Component] struct + state (signals) + handlers/lifecycle
-├── counter.html   # the template (vcsr's HTML dialect)
-└── counter.css    # scoped styles (optional)
+ counter.html ─ parser ─▶ tree ─ slots ─▶ skeleton + slots ┐
+ counter.v    ─ component (reads the struct, checks) ──────┼─▶ counter.gen.v ┐
+ counter.css  ─ css (scopes it) ───────────────────────────┘                 │
+ app.json     ─ router ────────────▶ component Routes ─────▶ routes.gen.v  ──┤
+                                     component that starts ─▶ entry.gen…v  ──┤
+                                                                             ▼
+        dist/ ◀─ bundle ─ core.wasm ◀─ clang of a wasi-sdk ─ C ◀─ v ─ all the V of src/
 ```
 
-- `counter.v` holds only **logic**: the `@[vcsr.Component]` struct, its signal
-  fields, event handlers, and lifecycle hooks (`on_mount`, …). It does **not**
-  contain `view()` or `style()` — vcsr generates those.
-- `counter.html` is the template. Identifiers in it resolve in the component's
-  scope: `{{ count }}` reads the struct's `count` field; `@click="inc"` binds the
-  struct's `inc` method.
-- `counter.css` is plain CSS; vcsr scopes it to the component at build time.
+| Folder | What it does | Its tests |
+|---|---|---|
+| [parser](../parser), [ast](../ast) | a template to a tree, with the errors and their lines | [phase 01](../tests/phase_01_template_parser_test.v) |
+| [slots](../slots) | the tree to what never changes (the skeleton) and what does (the slots) | [phase 02](../tests/phase_02_slot_extraction_test.v) |
+| [lexer](../lexer) | the V in a template: where it ends, which names it reads | [phase 03](../tests/phase_03_expressions_test.v) |
+| [component](../component) | the struct of a component, what its template may say of it, the V that comes out, the entry | [phase 04](../tests/phase_04_component_model_test.v), [19](../tests/phase_19_child_components_test.v), [21](../tests/phase_21_routes_test.v) |
+| [css](../css) | styles for one component | [phase 05](../tests/phase_05_scoped_css_test.v) |
+| [router](../router) | which route has an address; in a page, its links and its history | [phase 21](../tests/phase_21_routes_test.v) |
+| [toolchain](../toolchain) | `app.json`; V to C, C to wasm | [phase 07](../tests/phase_07_wasm_module_test.v), [20](../tests/phase_20_build_from_source_test.v) |
+| [bundle](../bundle) | the `dist/`: hashes, compression, the page, the manifest | [phase 08](../tests/phase_08_bundle_emit_test.v), [09](../tests/phase_09_vanilla_manifest_test.v) |
+| [serve](../serve) | `vcsr serve`, with vanilla | [phase 09](../tests/phase_09_vanilla_manifest_test.v) |
+| the V files at the root | what an app imports as `vcsr`: signals, props, emitters, events | [phase 12](../tests/phase_12_runtime_signals_test.v) |
+| [runtime](../runtime) | what the generated V calls: templates, bindings, lists, forms. It has two pages to work on: that of the browser, and a mock one for native tests | [phase 14](../tests/phase_14_runtime_engine_test.v), [17](../tests/phase_17_runtime_list_test.v), [18](../tests/phase_18_runtime_events_test.v) |
+| [cmd/vcsr](../cmd/vcsr) | the commands, which only call the others | |
 
-`@[vcsr.Component]` is an ordinary V struct attribute, declared by the `vcsr`
-module (no compiler support needed); vcsr finds a component's struct by it, and
-pairs the file with the `.html`/`.css` of the same basename. `@[component]`, the
-name it had before, is still read, but V refuses an attribute that nothing
-declares.
+V picks between the two pages by the name of a file: one that ends in `_d_wasm_browser.v` is
+compiled for the browser alone, and one in `_notd_wasm_browser.v` for all else. An app can do
+the same.
 
-## The template dialect (parsed by vcsr, not V)
+## Rendering: clone, then patch
 
-| Feature | Syntax (in `.html`) |
-|---|---|
-| Interpolation | `{{ expr }}` |
-| Attribute | `:href="url"`; a boolean one is there or not: `:disabled="!ready"` |
-| Event | `@click="handler"` / `@click="count.set(0)"`; `$event` is what happened (a `vcsr.DomEvent`) |
-| Event modifiers | `@submit.prevent`, `.stop`, `.once`, `.self`; keys: `@keydown.enter`, `@click.ctrl` |
-| Two-way bind | `@bind="signal"` on any form field, in the signal's type (string, number, bool, enum) |
-| Conditional | `@if="cond"`, then `@else-if="cond"` / `@else` on the next siblings |
-| List | `@for="item in items"`, or `@for="(i, item) in items"` with the index, + `:key="item.id"` |
-| Dynamic class | `class:done="item.done"` |
-| Component | `<Stars label="Quality" :value="track.stars" @rated="rate(track.id, $event)" />`: the fields of its struct (see [COMPONENTS.md](COMPONENTS.md)) |
-| Page of the address | `<Routes />`, by the routes in `app.json` (see [examples/router](../examples/router)) |
+To make a page element by element is a call to the browser for each. So a template becomes two
+things:
 
-All identifiers resolve against the component struct (the implicit `self`), and a mistake
-is a build error with the line of the template. vcsr says what it can tell from the logic
-file: a name that is no field or method, a `@bind` to what is not a signal or to a signal
-that no field can write, a condition that is not a `bool`, a handler that needs arguments.
-Where it cannot tell a type (the struct is in another file, or the expression is a longer
-one), V does, when it compiles the generated file.
+1. **the skeleton**: its HTML, without what can change. It is a constant, so it is in the
+   module as it is;
+2. **the slots**: the way to each place that can change, from the root, and what it is (a
+   text, an attribute, an event, a field, a condition, a list, a component).
 
-V takes a type of the app for another module's if both have the same name: 0.5.3 stops with
-an error, and its master may build a page that shows the wrong thing. So what a signal, a
-prop or a list holds cannot have the name of a type of vcsr's. The ones an app is likely to use are `App`, `Attr`, `Binding`,
-`Block`, `Cleanup`, `Component`, `Cond`, `DomEvent`, `Each`, `Effect`, `Emitter`, `Hooks`,
-`Instance`, `Listener`, `Loop`, `Node`, `Owned`, `Parser`, `Prop`, `Signal`, `Template`, `Tree` and
-`View`.
-
-## What vcsr generates (plain V, no builtins)
-
-For `counter.v` + `counter.html` + `counter.css`, vcsr emits `counter.gen.v` in
-the same module. In short (the [counter](../examples/counter/README.md#what-vcsr-generates)
-has more of it, and `vcsr gen examples/counter/src` writes it):
+For `<section><h1>{{ count }}</h1><button @click="inc">+1</button></section>`:
 
 ```v
 const __counter_tpl = runtime.Template{
-	html:  '<main class="counter" data-s-fc0f33c3><h1 data-s-fc0f33c3></h1>…</main>' // what does not change
+	html:  '<section><h1></h1><button>+1</button></section>'
 	slots: [
-		runtime.SlotDesc{ kind: .text, path: [0] }, // the way to the <h1>
-		// …
+		runtime.SlotDesc{ kind: .text, path: [0] },                 // <h1>
+		runtime.SlotDesc{ kind: .event, path: [1], name: 'click' }, // <button>
 	]
-	css:   '.counter[data-s-fc0f33c3]{display: grid; …}'
-}
-
-fn counter_slot0_get(ctxp voidptr) string { // {{ count }}
-	mut c := unsafe { &Counter(ctxp) }
-	return runtime.to_str(c.count.get())
-}
-
-pub fn (mut c Counter) view() runtime.View {
-	mut ins := __counter_tpl.instance()
-	runtime.bind_text_ctx(mut ins, 0, voidptr(&c), counter_slot0_get)
-	// …
-	return ins.view()
 }
 ```
 
-Key properties the phase-04 spec pins down:
+The page parses the skeleton once, into a `<template>`. Each view is one clone of it, and one
+call for each slot to find its node. From then on, only what changes goes across. lit-html and
+Solid work like that too. ([The counter](../examples/counter/README.md#what-vcsr-generates)
+has more of what is generated, and [COMPONENTS.md](COMPONENTS.md#8-what-vcsr-makes-of-it)
+that of a component in another.)
 
-- The generated file is **plain V**: it contains no `$vui`, no `$css`, no
-  compiler builtins — only normal V plus an `import` of the vcsr runtime library.
-- The runtime (`vcsr.runtime`) is itself plain V, over the functions of the page in
-  `runtime/vcsr_host.h`; see [WASM-ABI.md](WASM-ABI.md).
-- The embedded HTML skeleton + slot table is exactly the clone-and-patch model
-  from [DESIGN.md](DESIGN.md) — registered once as a native `<template>`, cloned
-  per instance, slots patched by signals.
+What comes and goes, like the branch of an `@if`, the row of an `@for` or a component, has a
+comment (`<!---->`) to mark its place, and is a clone of its own, put before it.
 
-## Build flow
+## Signals: no virtual DOM
 
-```sh
-vcsr build <app>                # 1) pair each .v of <app>/src with its .html/.css (component/)
-                                # 2) parse templates/styles, check the references
-                                # 3) write *.gen.v (plain V), and the entry that starts the page
-                                # 4) stock `v` compiles it all to C, and the clang of a wasi-sdk
-                                #    that to core.wasm (toolchain/)
-                                # 5) bundle: hashing, compression, the page (bundle/)
-```
+A `Signal[T]` is a value and the effects that read it. An effect is a function that runs again
+when something that it read changes: the text of a slot is one, and so is the condition of an
+`@if`.
 
-Steps 1–3 are pure vcsr (parsers + codegen). Step 4 runs an
-**unmodified** `v`. That separation is the whole point: vcsr can do everything a
-modern frontend compiler does without a single change to the V language.
+- **Reading is what makes it follow.** `get()` in an effect notes the effect down, each time
+  that it runs. So one that did not read a signal this time does not follow it.
+- **A write runs those that follow**, each once, in the order that they were made, and what
+  only computes before what changes the page. There is no tree to make again and compare.
+- **What a view holds goes with it**: its effects, its listeners and its nodes.
 
-## Consequences
+An effect that never settles, as it writes what it reads, is stopped, and says so.
 
-- **No V fork to maintain.** Upgrade V freely; vcsr only depends on the stock
-  `v` accepting normal V and emitting C, which the WASI SDK compiles (the native
-  `-b wasm` backend isn't ready; see the note above).
-- **`.html`/`.css` get real tooling.** Because they're real files in known
-  languages, editors give syntax highlighting, formatters, and linters for free —
-  something inline `$vui('…')` strings never get.
-- **The dialect evolves in vcsr.** New template features ship in the vcsr parser,
-  not in a V release.
-- **Codegen is inspectable.** `*.gen.v` is readable plain V you can open, diff
-  and debug.
+[signal.v](../signal.v) is all of it.
+
+## The way to the page
+
+A WebAssembly module can touch nothing of a page: all that it can call is what the page gives
+it as it starts. That can be a few functions that can do anything (`get`, `set` and `call` on
+a value of JavaScript, as Go has), or one for each thing that is done.
+
+vcsr has the second, 25 functions: clone this template, set the text of this node, wait for
+this event. A view does few kinds of things, all the time, so each is one call with a number
+and a text, where the first way takes three. What it does not give is the rest of the browser.
+[WASM.md](WASM.md) goes through them.
+
+## One module
+
+All the pages of an app are in its one `core.wasm`. What they take, in a release of an app
+whose pages have a heading, a form, a list, an `@if` and two handlers each:
+
+| Pages | `core.wasm` | with brotli |
+|---|---|---|
+| 1 | 74 KB | 25 KB |
+| 6 | 111 KB | 33 KB |
+| 21 | 182 KB | 40 KB |
+| 41 | 278 KB | 47 KB |
+
+So a page adds 5 KB, of which half a KB goes over the network (these are alike, and pages that
+are not will compress less). The first one is V's runtime and vcsr's, for the most part.
+
+A module for each page, loaded when somebody goes there, would have to share the memory, the
+table of functions and the runtime with the first, or a signal could not go from one to the
+other. V compiles a whole program at a time, with a runtime of its own, and has no way to
+compile a part for another one to load. clang and `wasm-ld` can make such modules
+([dynamic linking](https://github.com/WebAssembly/tool-conventions/blob/main/DynamicLinking.md)),
+with no help from V on what goes where. For what there is to gain above, vcsr does not try.
+
+## What comes out
+
+A `dist/` of files that do not change, which any server can send: [SERVING.md](SERVING.md).
+The same sources give the same bytes, so a file whose name has a hash can be kept for good.

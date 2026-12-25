@@ -1,8 +1,10 @@
-# What the module and the page ask of each other
+# The module and the page
 
 An app that `vcsr build` made is two files that work as one: `core.wasm`, which has the
 components, V's runtime and vcsr's, and `app.js`, which has the page. The module can't touch
-an element: it asks `app.js` to, by number. This is what they say to each other.
+an element: it asks `app.js` to, by number. The first part of this is what they say to each
+other, the second [how V gets there](#from-v-to-wasm), and the last [what is not
+there](#what-is-not-there-the-rest-of-the-browser).
 
 [`runtime/vcsr_host.h`](../runtime/vcsr_host.h) has each function that the module asks for,
 with what it takes, and [`runtime/vcsr_host.js`](../runtime/vcsr_host.js) does them. The two
@@ -43,9 +45,10 @@ What the page uses of the module:
 - **A function is its place in the table** of the module. `host_init` gives the page the three
   that it calls back, before anything else, and `host_follow_links` two more.
 
-A module cannot keep a node itself: a reference to something of the page (`externref`) can't
-be in the memory of a program that clang compiled, only pass through it
-([why](WASM-PATHS-ANALYSIS.md#externref-on-clang-19--works-only-in-transit)).
+A module cannot keep a node itself. WebAssembly has a type for something of the page
+(`externref`), but not in its memory, where V has its structs and arrays: clang takes one as a
+parameter or a variable of a function, and refuses it in a struct, an array or a global that is
+written ([LLVM #141011](https://github.com/llvm/llvm-project/issues/141011)).
 
 ## A component on the page
 
@@ -154,9 +157,63 @@ as an error.
   above), and compares each function of the header with that of the JS.
 - `make examples` runs the examples, and the edge cases of `testdata/`, in Chrome.
 
-## What is not there
+## From V to wasm
 
-One module has all of the app. Two or more that share a memory (one for each page, say) are
-something that V does not do and that nobody has written for it: earlier versions of this
-page described how it could be, and a `wasm/` module had the plan of it, with nothing that
-loaded such a chunk. [DESIGN.md](DESIGN.md#4-one-module) has what is known of it.
+`vcsr build` has V write C (`v -gc none -o core.c`), and the clang of a
+[wasi-sdk](https://github.com/WebAssembly/wasi-sdk) compile that. [toolchain/wasm.v](../toolchain/wasm.v)
+has each flag, with why it is there, and [runtime/wasi_compat](../runtime/wasi_compat/README.md)
+the few headers that V's C asks for and a WASI system has not.
+
+V has a backend of its own for wasm (`v -b wasm`), which needs no C compiler. It does not
+compile vcsr's runtime: in June 2026 (V `c0624b2`) it took numbers, structs, fixed arrays and
+text, and refused dynamic arrays, maps, interfaces, sum types, generics and closures. What it
+would need is in a [proposal](proposals/V-WASM-BROWSER.md).
+
+What to know of the way through C:
+
+- **A module that is valid may still not run.** `wasm-validate` passed for programs whose
+  closures and maps then failed. So the tests of vcsr run what they compile.
+- **`_vinit` has to be called.** A module of this kind has no `main` that does it, so without
+  the call the constants and globals of V are empty.
+- **No garbage collector** (`-gc none`): V's looks for pointers on the stack of the machine,
+  and a module can't see its own.
+- **C is at hand.** V can call what clang compiles with it, so what V has no word for, like
+  SIMD, can be a function in C (`fn C.sum(…)`).
+
+### Closures
+
+V makes a function that captures (`fn [x] () { … }`) with machine code that it writes as it
+runs, which WebAssembly does not have. With V 0.5.3 such a program compiles, and the call
+traps, so vcsr refuses to build it. A newer V (as of `b990658`, December 2026) has a pool of
+functions instead, 256 for each type, written when it compiles. They run in Chrome, but with no
+garbage collector nothing gives one back.
+
+So vcsr has none: an effect, a handler or a prop is a function at the top level and a pointer
+to what it works on, as in the names that end in `_ctx`.
+
+### Low addresses
+
+V's `vmemcpy`, `vmemmove`, `vmemset` and `vmemcmp` take an address up to `0xFFFF` for null, and
+do nothing. A module has its stack there, if clang puts it: then arrays that are written out
+come out empty, and a map with text keys finds nothing. vcsr has a larger stack, first in the
+memory, so that what is used of it is above that.
+
+## What is not there: the rest of the browser
+
+A component can't call `fetch`, `localStorage`, a timer, the clipboard or anything else that
+the page has and [STATUS.md](STATUS.md#apps) does not list. None of it is in WebAssembly: each
+is a function that the page has to give the module. Two things are missing:
+
+1. **A way out:** functions of `vcsr_host.js` that the V of an app can call. The nodes and the
+   events go that way already.
+2. **A way back:** what answers later calls the module when it does. An event does that: the
+   module gives the page a number for each listener, and the page calls with it. A `fetch` can
+   do the same. (A module that waits in the middle of a call, as JSPI has it, was in Chrome
+   alone in June 2026.)
+
+[examples/webapi-demo](examples/webapi-demo) shows that both work, with a module written by
+hand and a page of its own: it uses `localStorage`, and `fetch` calls it back.
+
+Until then, a script of the page can do it. A function of the app with `@[export: 'name']` is
+one that the page can call, on the object that `boot(url)` gives: `vcsr wasm` compiles a module
+for a page of your own ([the commands](../cmd/vcsr/README.md)).

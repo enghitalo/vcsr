@@ -100,7 +100,7 @@ is no file: `vcsr serve` does that, and so does vanilla's `static_assets`.
 
 ## Not there yet
 
-- All the pages are in one module ([why](../../docs/DESIGN.md#4-one-module)).
+- All the pages are in one module ([why](../../docs/ARCHITECTURE.md#one-module)).
 - The title is that of `index.html` on every page.
 - The app has to be at the root of its site.
 

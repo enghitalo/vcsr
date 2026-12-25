@@ -1,12 +1,10 @@
-// Counter — LOGIC only. The template is counter.html and the styles are
-// counter.css; vcsr pairs them by basename and generates counter.gen.v with the
-// view()/style() implementations. There is no $vui/$css here (no V changes).
+// What the counter knows and does. What it shows is in counter.html, and how it looks in
+// counter.css.
 module main
 
 import vcsr { Signal, signal }
 
-// @[vcsr.Component] marks the struct vcsr generates view() and style() for (see
-// counter.gen.v). There is nothing to embed.
+// @[vcsr.Component] marks the struct that vcsr makes a view for (in counter.gen.v).
 @[vcsr.Component]
 struct Counter {
 mut:
@@ -19,9 +17,8 @@ fn (mut c Counter) inc() {
 	})
 }
 
-// `doubled` is exposed to the template as a computed value. vcsr resolves
-// `{{ doubled }}` to this method and memoizes it. It reads a signal (get()
-// subscribes the calling effect), so the receiver is mut.
+// A method with no arguments is a value of the template: `{{ doubled }}`. It reads a
+// signal, so what shows it runs again when that is written.
 fn (mut c Counter) doubled() int {
 	return c.count.get() * 2
 }
