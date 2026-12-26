@@ -21,14 +21,20 @@ pub struct Prop[T] {
 	ctx  voidptr
 	read fn (ctx voidptr) T = unsafe { nil }
 mut:
-	life &Life = unsafe { nil }
+	life &ComponentLife = unsafe { nil }
 }
 
-// Life is that of a component: its props, and the view that says when it leaves, share it.
+// ComponentLife is what the props of a component share with its view, which says when it
+// leaves the page.
 @[heap]
-pub struct Life {
-pub mut:
-	leaves bool
+pub struct ComponentLife {
+mut:
+	left u32 // the change that takes it away (see vcsr_change)
+}
+
+// leave says that the component leaves, in the change that is going on.
+pub fn (mut l ComponentLife) leave() {
+	l.left = vcsr_change
 }
 
 // prop is a Prop that stays `v`: the default of a field.
@@ -55,7 +61,7 @@ pub fn (p Prop[T]) get() T {
 	if p.read == unsafe { nil } {
 		return p.val
 	}
-	if p.life == unsafe { nil } || !p.life.leaves || !changing() {
+	if p.life == unsafe { nil } || p.life.left != vcsr_change || !changing() {
 		return p.read(p.ctx)
 	}
 	vcsr_before++
@@ -65,7 +71,7 @@ pub fn (p Prop[T]) get() T {
 }
 
 // lives says whose prop it is.
-pub fn (mut p Prop[T]) lives(life &Life) {
+pub fn (mut p Prop[T]) lives(life &ComponentLife) {
 	p.life = unsafe { life }
 }
 

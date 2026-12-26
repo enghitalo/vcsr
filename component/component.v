@@ -292,7 +292,7 @@ pub fn (c &Component) codegen() !Generated {
 	// the closure-free bind_*_ctx API, passing the receiver as the ctx pointer.
 	b.write_string('pub fn (mut ${recv} ${c.name}) view() runtime.View {\n')
 	if props.len > 0 {
-		b.write_string('\t${life} := &vcsr.Life{}\n')
+		b.write_string('\t${life} := &vcsr.ComponentLife{}\n')
 	}
 	for p in props {
 		b.write_string('\t${recv}.${p.in_v}.lives(${life})\n')

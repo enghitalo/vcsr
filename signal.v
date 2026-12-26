@@ -92,8 +92,8 @@ struct AfterFlush {
 	ctx voidptr
 }
 
-// after_flush runs `run(ctx)` once every effect that is running or queued has run: right
-// away, if there is none. What `run` writes is a write like any other.
+// after_flush runs `run(ctx)` once the change that is going on is over, with every effect that
+// is running or queued: right away, if there is none. What `run` writes is a write like any other.
 pub fn after_flush(run fn (ctx voidptr), ctx voidptr) {
 	vcsr_after << AfterFlush{
 		run: run
@@ -104,7 +104,7 @@ pub fn after_flush(run fn (ctx voidptr), ctx voidptr) {
 
 // settle runs what waits for the effects, in the order it came.
 fn settle() {
-	if vcsr_flushing || vcsr_after_runs {
+	if changing() || vcsr_after_runs {
 		return
 	}
 	vcsr_after_runs = true
@@ -144,7 +144,7 @@ fn new_change() {
 }
 
 // change_begin opens a region that is one change: what a view does as it leaves the page.
-// Regions nest.
+// What waits for the effects (see after_flush) waits for its end too. Regions nest.
 pub fn change_begin() {
 	new_change()
 	vcsr_changes++
@@ -153,6 +153,7 @@ pub fn change_begin() {
 // change_end closes the region opened by the matching change_begin.
 pub fn change_end() {
 	vcsr_changes--
+	settle()
 }
 
 // Signal[T] is a reactive cell: a value plus its subscriber effects.

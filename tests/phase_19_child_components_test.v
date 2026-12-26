@@ -347,7 +347,7 @@ fn test_a_component_that_says_goodbye_has_its_props_as_they_were_last() {
 	src := component.analyze(v: bye, html: '<p>x</p>')!.codegen()!.source
 	assert src.contains('runtime.bind_hooks_ctx(mut ins, voidptr(&p), on_destroy: page_on_destroy, life: life)')
 	assert src.contains('import vcsr\n')
-	assert src.contains('\tlife := &vcsr.Life{}\n\tp.user.lives(life)\n')
+	assert src.contains('\tlife := &vcsr.ComponentLife{}\n\tp.user.lives(life)\n')
 	// a component in it may ask for them too, by an event
 	holds := page_src('<main><Tick :cell="count" /></main>')
 	assert holds.contains('\tp.user.lives(life)\n')
@@ -657,7 +657,7 @@ mut:
 	// a component given `:name="items[0]"`, where the page shows it while there are any
 	items &Signal[[]string] = signal(['a'])
 	name  Prop[string]
-	life  &vcsr.Life = &vcsr.Life{}
+	life  &vcsr.ComponentLife = &vcsr.ComponentLife{}
 }
 
 fn (mut l Log) take() string {
@@ -1060,7 +1060,7 @@ fn test_a_prop_is_as_before_also_after_what_another_on_destroy_writes() {
 	l.name = vcsr.prop_ctx[string](voidptr(l), log_first)
 	l.name.lives(l.life)
 	l.seen = vcsr.prop_ctx[int](voidptr(l), log_len)
-	l.seen.lives(&vcsr.Life{})
+	l.seen.lives(&vcsr.ComponentLife{})
 	mut ins := log_view(l, on_destroy: log_says, life: l.life).instance()
 	runtime.bind_hooks_ctx(mut ins, voidptr(l), on_destroy: log_empties)
 	l.dom = ins.view()
@@ -1068,7 +1068,7 @@ fn test_a_prop_is_as_before_also_after_what_another_on_destroy_writes() {
 	l.dom.dispose()
 	assert l.take() == '00 a'
 	mut fixed := vcsr.prop(3)
-	fixed.lives(&vcsr.Life{ leaves: true })
+	fixed.lives(l.life)
 	assert fixed.get() == 3
 }
 
@@ -1090,7 +1090,7 @@ fn test_a_prop_is_as_before_the_first_run_of_an_effect() {
 
 fn log_writes_in_a_prop(ctx voidptr) string {
 	mut l := unsafe { &Log(ctx) }
-	l.other.set(6)
+	vcsr.effect_ctx(log_hears_items, ctx)
 	return l.items.get()[0]
 }
 
@@ -1101,15 +1101,67 @@ fn test_an_effect_never_reads_what_was_before() {
 	l.name.lives(l.life)
 	l.dom = log_view(l, on_destroy: log_says, life: l.life)
 	runtime.mount_view(l.dom, '#app')
-	mut e := vcsr.effect_ctx(log_hears_items, voidptr(l))
-	l.take()
 	vcsr.change_begin()
 	l.items.set(['b'])
-	l.take()
 	l.dom.dispose()
 	vcsr.change_end()
-	e.dispose()
 	assert l.take() == 'b a'
+}
+
+fn log_empties_items(ctx voidptr) {
+	mut l := unsafe { &Log(ctx) }
+	l.items.set([])
+}
+
+fn log_fills_items(ctx voidptr) {
+	mut l := unsafe { &Log(ctx) }
+	l.items.set(['saved'])
+}
+
+// a view leaves by no write, and what it writes puts another one on the page, which writes
+// as it gets there and so leaves again: each of these is a change of its own
+fn test_what_on_destroy_writes_is_on_the_page_before_the_next_change() {
+	mut l := &Log{}
+	l.name = vcsr.prop_ctx[string](voidptr(l), log_first)
+	l.name.lives(l.life)
+	l.dom = log_view(l, on_mount: log_empties_items, on_destroy: log_says, life: l.life)
+	vcsr.view_effect_ctx(log_shows_items, voidptr(l))
+	editor := log_view(l, on_destroy: log_fills_items)
+	runtime.mount_view(editor, '#app')
+	assert l.take() == ''
+	mut e := editor
+	e.dispose()
+	assert l.take() == 'on saved'
+}
+
+fn log_shows_items(ctx voidptr) {
+	mut l := unsafe { &Log(ctx) }
+	if l.items.get() == ['saved'] {
+		l.lines << 'on'
+		runtime.mount_view(l.dom, '#app')
+	} else if l.items.get().len == 0 {
+		l.dom.dispose()
+	}
+}
+
+// an effect that the app has not disposed goes on, and reads what is now
+fn test_a_prop_of_a_component_that_left_is_what_it_is_now() {
+	mut l := named_log()
+	l.items.set([])
+	assert l.take() == 'a'
+	mut left := vcsr.effect_ctx(log_name_if_any, voidptr(l))
+	l.take()
+	l.items.set(['b'])
+	l.items.set(['c'])
+	left.dispose()
+	assert l.take() == 'b c'
+}
+
+fn log_name_if_any(ctx voidptr) {
+	mut l := unsafe { &Log(ctx) }
+	if l.items.get().len > 0 {
+		l.lines << l.name.get()
+	}
 }
 
 fn log_hears_items(ctx voidptr) {
