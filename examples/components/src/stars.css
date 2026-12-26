@@ -1,0 +1,4 @@
+.stars { display: inline-flex; }
+.star { font-size: 1.25rem; line-height: 1; padding: 0 0.05rem; border: 0; background: none; color: rgb(206, 210, 218); cursor: pointer; }
+.star.on { color: rgb(236, 160, 20); }
+.star:disabled { cursor: default; }

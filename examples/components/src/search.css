@@ -1,0 +1,4 @@
+.search { position: relative; flex: 1; }
+input { width: 100%; box-sizing: border-box; font: inherit; padding: 0.35rem 1.8rem 0.35rem 0.6rem; border-radius: 8px; border: 1px solid rgb(200, 204, 212); appearance: none; }
+input::-webkit-search-cancel-button { display: none; }
+.clear { position: absolute; right: 0.35rem; top: 50%; transform: translateY(-50%); font: inherit; border: 0; background: none; color: rgb(100, 108, 122); cursor: pointer; }

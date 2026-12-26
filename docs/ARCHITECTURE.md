@@ -74,8 +74,7 @@ declares.
 | Conditional | `@if="cond"`, then `@else-if="cond"` / `@else` on the next siblings |
 | List | `@for="item in items"`, or `@for="(i, item) in items"` with the index, + `:key="item.id"` |
 | Dynamic class | `class:done="item.done"` |
-| Static prop | `<Button label="ok" />` |
-| Bound prop | `<Button :label="name" @click="inc" />` |
+| Component | `<Stars label="Quality" :value="track.stars" @rated="rate(track.id, $event)" />`: the fields of its struct (see [COMPONENTS.md](COMPONENTS.md)) |
 
 All identifiers resolve against the component struct (the implicit `self`), and a mistake
 is a build error with the line of the template. vcsr says what it can tell from the logic
@@ -84,12 +83,12 @@ that no field can write, a condition that is not a `bool`, a handler that needs 
 Where it cannot tell a type (the struct is in another file, or the expression is a longer
 one), V does, when it compiles the generated file.
 
-V 0.5.3 takes a type of the app for another module's if both have the same name, and
-stops with an error. So with that version, what a signal or a list holds cannot have the
-name of a type of vcsr's. The ones an app is likely to use are `App`, `Attr`, `Binding`,
-`Block`, `Cleanup`, `Component`, `Cond`, `DomEvent`, `Each`, `Effect`, `Instance`,
-`Listener`, `Loop`, `Node`, `Owned`, `Parser`, `Prop`, `Signal`, `Template`, `Tree` and
-`View`. With V's master it can have any of these.
+V takes a type of the app for another module's if both have the same name: 0.5.3 stops with
+an error, and its master may build a page that shows the wrong thing. So what a signal, a
+prop or a list holds cannot have the name of a type of vcsr's. The ones an app is likely to use are `App`, `Attr`, `Binding`,
+`Block`, `Cleanup`, `Component`, `Cond`, `DomEvent`, `Each`, `Effect`, `Emitter`, `Hooks`,
+`Instance`, `Listener`, `Loop`, `Node`, `Owned`, `Parser`, `Prop`, `Signal`, `Template`, `Tree` and
+`View`.
 
 ## What vcsr generates (plain V, no builtins)
 

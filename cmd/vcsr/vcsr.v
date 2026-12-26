@@ -93,12 +93,10 @@ fn do_gen(rest []string) ! {
 		if bases.len == 0 {
 			return error('gen: no .v + .html triplets in ${pos[0]}')
 		}
-		for base in bases {
-			gen_triplet(base)!
-		}
+		gen_triplets(bases)!
 		return
 	}
-	gen_triplet(strip_known_ext(pos[0]))!
+	gen_triplets([strip_known_ext(pos[0])])!
 }
 
 // triplets_in lists every component triplet (`name.html` with a `name.v` beside
@@ -118,21 +116,58 @@ fn triplets_in(dir string) []string {
 	return out
 }
 
-// gen_triplet analyzes one `base.{v,html,css}` triplet and writes `base.gen.v`.
-fn gen_triplet(base string) ! {
-	vsrc := os.read_file('${base}.v') or {
-		return error('gen: cannot read ${base}.v: ${err.msg()}')
+// gen_triplets writes a `<name>.gen.v` for each of the `base.{v,html,css}` triplets, which
+// are of one directory. It reads every other one there too: a template can use any of them.
+// What is wrong with one that is not asked for is only told if it may be the reason.
+fn gen_triplets(bases []string) ! {
+	if bases.len == 0 {
+		return
 	}
-	html := os.read_file('${base}.html') or {
-		return error('gen: cannot read ${base}.html: ${err.msg()}')
+	dir := os.dir(bases[0])
+	names := bases.map(os.file_name(it))
+	all := triplets_in(dir)
+	for base in bases {
+		if !os.is_file('${base}.v') || !os.is_file('${base}.html') {
+			return error('gen: ${base} needs a .v and a .html')
+		}
 	}
-	css := if os.exists('${base}.css') { os.read_file('${base}.css')! } else { '' }
-
-	comp := component.analyze(v: vsrc, html: html, css: css)!
-	gen := comp.codegen()!
-	out := os.join_path(os.dir(base), gen.filename)
-	os.write_file(out, gen.source)!
-	println('✓ generated ${out}  (compiles_with_stock_v=${gen.compiles_with_stock_v})')
+	mut sources := []string{}
+	mut beside := map[string]component.Logic{}
+	mut others := '' // what is wrong with those that are not asked for
+	for base in all {
+		sources << os.read_file('${base}.v')!
+		logic := component.read_logic(sources.last()) or {
+			if os.file_name(base) in names {
+				return error('${base}: ${err.msg()}')
+			}
+			others += '\n${base}: ${err.msg()}'
+			continue
+		}
+		beside[logic.name] = logic
+	}
+	mut comps := []component.Component{}
+	mut made := []component.Generated{}
+	for i, base in all {
+		html := os.read_file('${base}.html')!
+		css := if os.exists('${base}.css') { os.read_file('${base}.css')! } else { '' }
+		asked := os.file_name(base) in names
+		c := component.analyze(v: sources[i], html: html, css: css, components: beside) or {
+			if asked {
+				return error('${base}: ${err.msg()}${others}')
+			}
+			continue
+		}
+		comps << c
+		if asked {
+			made << c.codegen() or { return error('${base}: ${err.msg()}${others}') }
+		}
+	}
+	component.check_nesting(comps)!
+	for gen in made {
+		out := os.join_path(dir, gen.filename)
+		os.write_file(out, gen.source)!
+		println('✓ generated ${out}  (compiles_with_stock_v=${gen.compiles_with_stock_v})')
+	}
 }
 
 // --- wasm: component src dir → core.wasm (Path 2; host-owned-DOM backend) ----
@@ -152,9 +187,7 @@ fn do_wasm(rest []string) ! {
 	}
 	// regenerate every triplet's view()/style(), so the wasm never builds a stale
 	// *.gen.v
-	for base in triplets_in(src) {
-		gen_triplet(base)!
-	}
+	gen_triplets(triplets_in(src))!
 	out := flags['out'] or { os.join_path(os.dir(src.trim_right('/')), 'wasm') }
 	os.mkdir_all(out)!
 
@@ -176,16 +209,18 @@ fn do_wasm(rest []string) ! {
 		'clang', '-gc', 'none', '-o', cfile, src])!
 
 	// 2) C → wasm, reactor model; -I runtime for vcsr_host.h, -I wasi_compat for
-	//    the POSIX headers V's preamble includes but WASI lacks. Static data and
-	//    the stack start at 64 KiB because V's vmemcpy & co. treat any pointer
-	//    <= 0xFFFF as null (see runtime/wasi_compat/README.md).
+	//    the POSIX headers V's preamble includes but WASI lacks. The stack has 1 MiB
+	//    (components inside themselves go as deep as the data does) and comes first in
+	//    the memory, so one that is too deep stops the page instead of writing over its
+	//    data. It has 64 KiB more because V's vmemcpy & co. treat any pointer <= 0xFFFF
+	//    as null (see runtime/wasi_compat/README.md); the data comes after it.
 	compat_inc := os.join_path(runtime_inc, 'wasi_compat')
 	run_step('C→wasm', [clang, '--sysroot=${sysroot}', '--target=wasm32-wasip1',
 		'-mexec-model=reactor', '-Wl,--no-entry', '-Wl,--export-all', '-Wl,--export-table',
-		'-Wl,--strip-all', '-Wl,--no-stack-first', '-Wl,--global-base=65536', '-I', compat_inc,
-		'-I', runtime_inc, '-D_WASI_EMULATED_MMAN', '-lwasi-emulated-mman', '-D_WASI_EMULATED_SIGNAL',
-		'-lwasi-emulated-signal', '-D_WASI_EMULATED_PROCESS_CLOCKS', '-lwasi-emulated-process-clocks',
-		'-O3', '-o', wasmfile, cfile])!
+		'-Wl,--strip-all', '-Wl,--stack-first', '-Wl,-z,stack-size=${1024 * 1024 + 64 * 1024}',
+		'-I', compat_inc, '-I', runtime_inc, '-D_WASI_EMULATED_MMAN', '-lwasi-emulated-mman',
+		'-D_WASI_EMULATED_SIGNAL', '-lwasi-emulated-signal', '-D_WASI_EMULATED_PROCESS_CLOCKS',
+		'-lwasi-emulated-process-clocks', '-O3', '-o', wasmfile, cfile])!
 
 	os.rm(cfile) or {}
 	println('✓ ${wasmfile}  (${os.file_size(wasmfile)} B)')

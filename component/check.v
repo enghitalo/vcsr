@@ -7,11 +7,6 @@ module component
 import vcsr.ast
 import vcsr.bind
 
-// in_a_field are the types that the text of a form field can be a value of, beside an enum
-// (see runtime.typed).
-const in_a_field = ['string', 'bool', 'int', 'i8', 'i16', 'i32', 'i64', 'isize', 'uint', 'u8',
-	'byte', 'u16', 'u32', 'u64', 'usize', 'f32', 'f64']
-
 // check_bind checks that a @bind has a signal, and one that holds what its field gives.
 fn (c &Component) check_bind(node ast.Node, target string, sc Scope) ! {
 	name := bind.code(target)
@@ -25,15 +20,18 @@ fn (c &Component) check_bind(node ast.Node, target string, sc Scope) ! {
 		return
 	}
 	at := '@bind="${name}"'
-	held := signal_value(typ)
+	kind, held := kind_of(typ)
 	if typ in ['!', '?'] {
 		return c.wrong(node.pos, '${at}: `${name}` gives nothing, and a field writes to a signal')
 	}
-	if held == '' {
+	if kind == .prop {
+		return c.wrong(node.pos, '${at}: a component does not write its props. A field that it writes too is a &vcsr.Signal[${held}]')
+	}
+	if kind != .signal {
 		return c.wrong(node.pos, '${at}: `${name}` has type ${typ}, and a field writes to a signal, a &vcsr.Signal[${typ}]')
 	}
 	real := c.types.real(held)
-	if real !in in_a_field && real !in c.types.enums && c.types.knows(real) {
+	if family(real) == '' && real !in c.types.enums && c.types.knows(real) {
 		return c.wrong(node.pos, '${at}: the signal holds a ${held}, and a field gives a text, a number, a bool or an enum')
 	}
 	is_checkbox := node.attrs.any(it.name.to_lower() == 'type' && it.value.to_lower() == 'checkbox')
@@ -48,9 +46,10 @@ fn (c &Component) check_bind(node ast.Node, target string, sc Scope) ! {
 fn (c &Component) check_value(node ast.Node, what string, expr string, sc Scope) ! {
 	c.check_expr(node, expr, sc, false)!
 	code := bind.code(expr)
-	if signal_value(c.path_type(bind.tokens(code).filter(it.kind != .space), sc)) != '' {
+	kind, _ := kind_of(c.path_type(bind.tokens(code).filter(it.kind != .space), sc))
+	if kind in [.signal, .prop] {
 		at := if what == '' { '{{ ${code} }}' } else { '${what}="${code}"' }
-		return c.wrong(node.pos, '${at}: this is a signal, and what it holds is ${code}.get()')
+		return c.wrong(node.pos, '${at}: this is a ${kind}, and what it holds is ${code}.get()')
 	}
 }
 
@@ -76,10 +75,18 @@ fn (c &Component) check_handler(node ast.Node, ev ast.EventBinding, sc Scope) ! 
 	if sc.loop_of(name) != none {
 		return c.wrong(node.pos, '`${name}` is a variable of a @for, and not a handler')
 	}
+	at := '@${ev.name}="${name}"'
 	if !is_bare_ident(name) {
+		toks := bind.tokens(name)
+		if toks.len > 1 && toks.all(it.kind in [.ident, .member] || it.text == '.') {
+			return c.wrong(node.pos, '${at}: this only names a method, and runs nothing: write ${name}(…)')
+		}
 		return
 	}
-	at := '@${ev.name}="${name}"'
+	if c.kind_of_field(name) or { FieldKind.plain } == .event {
+		value := if c.types.fields['${c.name}.${name}'] == 'vcsr.Emitter' { '' } else { '\$event' }
+		return c.wrong(node.pos, '${at}: `${name}` is an event of ${c.name}, which ${name}.emit(${value}) sends')
+	}
 	if !c.has_method(name) {
 		return c.wrong(node.pos, '${at}: `${name}` is not a method of ${c.name}, so nothing would run')
 	}
@@ -94,6 +101,11 @@ fn (c &Component) check_handler(node ast.Node, ev ast.EventBinding, sc Scope) ! 
 // path_type is the type of an expression that is only a name and what follows it, or ''
 // for one with an operator, or whose type vcsr cannot tell.
 fn (c &Component) path_type(toks []bind.Token, sc Scope) string {
+	return if is_path(toks) { c.type_of(toks, sc) } else { '' }
+}
+
+// is_path reports whether an expression is only a name, or a literal, and what follows it.
+fn is_path(toks []bind.Token) bool {
 	mut depth := 0
 	for t in toks {
 		if t.kind == .punct && t.text in ['(', '[', '{'] {
@@ -101,9 +113,8 @@ fn (c &Component) path_type(toks []bind.Token, sc Scope) string {
 		} else if t.kind == .punct && t.text in [')', ']', '}'] {
 			depth--
 		} else if depth == 0 && ((t.kind == .punct && t.text != '.') || t.kind == .keyword) {
-			return ''
+			return false
 		}
 	}
-	typ := c.type_of(toks, sc)
-	return if sc.loops.any(it.free && it.typ == typ) { '' } else { typ }
+	return true
 }

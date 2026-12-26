@@ -59,6 +59,7 @@ mut:
 
 @[heap]
 struct ListBind {
+	own    &Owned // the view it is in
 	anchor NodeRef
 	ctx    voidptr
 	read   fn (ctx voidptr, list voidptr) = unsafe { nil }
@@ -73,13 +74,15 @@ mut:
 // then patch_list.
 pub fn bind_list_ctx(mut ins Instance, i int, ctx voidptr, read fn (ctx voidptr, list voidptr)) {
 	b := &ListBind{
+		own:    ins.own
 		anchor: ins.own.slots[i]
 		ctx:    ctx
 		read:   read
 	}
 	ins.own.blocks << Block{
-		drop: drop_list
-		p:    voidptr(b)
+		enter: enter_list
+		drop:  drop_list
+		p:     voidptr(b)
 	}
 	ins.own.effects << vcsr.view_effect_ctx(read_list, voidptr(b))
 }
@@ -88,6 +91,13 @@ fn read_list(p voidptr) {
 	mut b := unsafe { &ListBind(p) }
 	b.keys.clear()
 	b.read(b.ctx, p)
+}
+
+fn enter_list(p voidptr) {
+	mut b := unsafe { &ListBind(p) }
+	for mut r in b.rows {
+		r.view.own.enter()
+	}
 }
 
 // drop_list is what the view that holds the list does when it goes away. The rows
@@ -176,6 +186,11 @@ pub fn patch_list[T](list voidptr, items []T, build fn (row voidptr) View) {
 	}
 	b.rows = rows
 	b.place(from)
+	if b.own.live {
+		for mut r in b.rows {
+			r.view.own.enter() // a row that stays has entered already
+		}
+	}
 	unsafe {
 		old.free()
 		from.free()

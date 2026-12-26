@@ -1,9 +1,11 @@
-// The type of a list's items. The helpers of a @for's rows read the item from a
-// runtime.ForRow of its type, so the generated code has to name that type. The logic
-// file usually says it: the source is a field, a signal, a method, a range, or a
-// member of one of them whose struct the file declares. Where vcsr cannot tell
-// (the struct is in another file, or the expression is a longer one), it leaves the
-// type to V (see Loop.free).
+// Types, as far as the generated code has to name them: that of a list's items, which
+// the helpers of a @for's rows read from a runtime.ForRow of that type, and those of what a
+// child component is given (see child.v).
+//
+// The logic file usually says what the items are: the source is a field, a signal, a
+// method, a range, or a member of one of them whose struct the file declares. Where vcsr
+// cannot tell (the struct is in another file, or the expression is a longer one), it
+// leaves the type to V (see Loop.free).
 module component
 
 import vcsr.bind
@@ -11,7 +13,8 @@ import vcsr.bind
 // Source is a @for source in the generated code.
 struct Source {
 	items string // the V expression that gives the items
-	typ   string // their type, or '' if vcsr cannot tell
+	typ   string // their type, or '' if the generated code cannot name it
+	item  string // their type, or '' if vcsr cannot tell
 }
 
 // source_of resolves the @for source `expr` of a template in scope `sc`.
@@ -26,12 +29,13 @@ fn (c &Component) source_of(expr string, sc Scope) !Source {
 		if lo == '' || hi == '' {
 			return error('`${written}` is not a range: it needs both ends, like 0..n')
 		}
-		return Source{'runtime.range(int(${lo}), int(${hi}))', 'int'}
+		return Source{'runtime.range(int(${lo}), int(${hi}))', 'int', 'int'}
 	}
 	items := c.qualify(expr, true, sc)
 	typ := c.type_of(bare, sc)
-	if signal_value(typ) != '' {
-		return error('`${written}` is a signal, and the rows of a @for come from what it holds: ${written}.get()')
+	kind, _ := kind_of(typ)
+	if kind in [.signal, .prop] {
+		return error('`${written}` is a ${kind}, and the rows of a @for come from what it holds: ${written}.get()')
 	}
 	real := c.types.real(typ)
 	if real.starts_with('map[') || bind.is_soft_keyword(real) {
@@ -43,7 +47,8 @@ fn (c &Component) source_of(expr string, sc Scope) !Source {
 	return Source{
 		// V copies a slice that goes to a variable, if the code does not say otherwise
 		items: if fixed || is_slice(bare) { 'unsafe { ${all} }' } else { all }
-		typ:   if c.visible(item) { item } else { '' }
+		typ:   if is_own(item) { item } else { '' }
+		item:  item
 	}
 }
 
@@ -57,15 +62,10 @@ fn is_slice(toks []bind.Token) bool {
 	return false
 }
 
-// visible reports whether the generated file, which imports only the runtime, can
-// name `typ`: it is a plain name, or arrays, maps and pointers of one, and that name
-// does not come from another module.
-fn (c &Component) visible(typ string) bool {
-	return bind.tokens(typ).all(if it.kind == .punct {
-		it.text in ['[', ']', '&']
-	} else {
-		it.text !in c.types.imported
-	})
+// is_own reports whether `typ` is a plain name, or arrays, maps and pointers of one, and
+// that name is not one of another module, which the generated file would have to import.
+fn is_own(typ string) bool {
+	return bind.tokens(typ).all(it.kind != .punct || it.text in ['[', ']', '&'])
 }
 
 // range_at is where the `..` of a range (`0..n`) is, or -1 for any other expression.
@@ -101,11 +101,11 @@ fn (c &Component) type_of(toks []bind.Token, sc Scope) string {
 	} else if toks[0].kind == .str {
 		typ = 'string'
 	} else if l := sc.loop_of(name) {
-		typ = if name == l.item { l.typ } else { 'int' }
+		typ = if name == l.item { l.holds } else { 'int' }
 	} else if c.is_field(name) {
 		typ = c.types.fields['${c.name}.${name}']
-		if signal_value(typ) != '' && !next_is_signal_api(toks, 0) {
-			typ = signal_value(typ)
+		if value_type(typ) != '' && !next_is_signal_api(toks, 0) {
+			typ = value_type(typ)
 		}
 	} else if c.has_method(name) {
 		typ = c.types.returns['${c.name}.${name}']
@@ -143,8 +143,8 @@ fn (c &Component) member_type(typ string, name string, called bool) string {
 		}
 		return c.types.fields['${typ}.${name}']
 	}
-	if signal_value(typ) != '' && name in ['get', 'peek'] {
-		return signal_value(typ)
+	if value_type(typ) != '' && name in ['get', 'peek'] {
+		return value_type(typ)
 	}
 	if typ.starts_with('[]') && name in ['filter', 'sorted', 'reverse', 'clone'] {
 		return typ
@@ -177,18 +177,29 @@ fn element(typ string) string {
 	return if typ.starts_with('[') { typ.all_after(']').trim_space() } else { '' }
 }
 
-// signal_value is the type a signal holds (`&Signal[[]Item]` → `[]Item`), or '' for any
-// other type. The file may call vcsr something else: `import vcsr as ui`, `&ui.Signal[int]`.
-fn signal_value(typ string) string {
-	open := typ.index_u8(`[`)
+// value_type is the type of the value in a signal or a prop (`&vcsr.Signal[[]Item]` →
+// `[]Item`), or '' for any other type.
+fn value_type(typ string) string {
+	kind, value := kind_of(typ)
+	return if kind in [.signal, .prop] { value } else { '' }
+}
+
+// kind_of is what a field of the type `decl` is for a template, and the type it sees
+// (see Field).
+fn kind_of(decl string) (FieldKind, string) {
+	t := decl.trim_left('& ')
+	if t == 'vcsr.Emitter' {
+		return FieldKind.event, ''
+	}
+	kind := match t.all_before('[') {
+		'vcsr.Signal' { FieldKind.signal }
+		'vcsr.Prop' { FieldKind.prop }
+		'vcsr.EmitterOf' { FieldKind.event }
+		else { return FieldKind.plain, decl }
+	}
+	open := t.index_u8(`[`)
 	if open < 0 {
-		return ''
+		return FieldKind.plain, decl // read_logic says that something is missing
 	}
-	words := bind.tokens(typ[..open]).filter(it.kind != .space).map(it.text).join(' ')
-	name := words.trim_string_left('& ')
-	if name != 'Signal'
-		&& !(name.ends_with(' . Signal') && name.trim_string_right(' . Signal').is_identifier()) {
-		return '' // also for `?&vcsr.Signal[int]` and `fn () &vcsr.Signal[int]`
-	}
-	return typ[open + 1..closing(typ, open)].trim_space()
+	return kind, t[open + 1..closing(t, open)].trim_space()
 }

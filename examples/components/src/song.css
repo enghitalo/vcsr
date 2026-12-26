@@ -1,0 +1,4 @@
+.song { display: flex; align-items: center; gap: 0.75rem; padding: 0.4rem 0.75rem; border-radius: 8px; background: rgb(243, 244, 247); }
+.about { flex: 1; min-width: 0; display: grid; }
+.artist { color: rgb(100, 108, 122); }
+.remove { font: inherit; padding: 0 0.3rem; border: 0; background: none; color: rgb(150, 60, 50); cursor: pointer; }

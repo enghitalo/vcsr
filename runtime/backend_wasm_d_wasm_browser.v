@@ -44,22 +44,22 @@ fn C.host_init(dispatch voidptr, input_ptr voidptr, dispatch_input voidptr)
 // the host's node table (the native backend holds a `&Node`).
 pub type NodeRef = int
 
-// mount_view appends the cloned root into document.querySelector(sel) (the wasm
-// app's mount step; App is native-only, so the wasm entry calls this directly).
-pub fn mount_view(v View, sel string) {
-	C.host_mount(v.root, sel.str, sel.len)
+// --- the DOM primitives (see bind.v) -----------------------------------------
+
+fn dom_mount(root NodeRef, sel string) {
+	C.host_mount(root, sel.str, sel.len)
 }
 
-// --- the DOM primitives (see bind.v) -----------------------------------------
+fn dom_add_style(css string) {
+	C.host_add_style(css.str, css.len)
+}
 
 // materialize clones the skeleton (the host parses it — the V parser can't run
 // on wasm) and resolves each slot's node handle by walking the element-child
 // path host-side.
 fn materialize(t Template) (NodeRef, []NodeRef) {
 	init_host()
-	if add_style(t.css) {
-		C.host_add_style(t.css.str, t.css.len)
-	}
+	add_style(t.css)
 	root := C.host_clone(template_handle(t))
 	mut slots := []NodeRef{cap: t.slots.len}
 	for d in t.slots {

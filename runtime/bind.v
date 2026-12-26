@@ -38,14 +38,18 @@ mut:
 	effects   []&vcsr.Effect
 	listeners []int // ids in vcsr_listeners
 	blocks    []Block
+	hooks     []Hooked // see child.v
+	live      bool     // it is on the page
 	gone      bool
 }
 
-// Block is a part of a view whose rows come and go (@if, @for). The view that
-// holds it drops the rows it is showing when the view itself goes away.
+// Block is a part of a view that is made of other views: the rows of an @if or a @for,
+// which come and go, and a child component. The view that holds it tells it when it
+// gets on the page itself, and drops what it shows when it goes away.
 struct Block {
-	drop fn (p voidptr) = unsafe { nil }
-	p    voidptr
+	enter fn (p voidptr) = unsafe { nil }
+	drop  fn (p voidptr) = unsafe { nil }
+	p     voidptr
 }
 
 // instance clones the skeleton and resolves every slot's node. The receiver is
@@ -69,6 +73,13 @@ pub fn (mut ins Instance) view() View {
 	}
 }
 
+// mount_view puts the view on the page, at the end of the element that matches `sel`.
+pub fn mount_view(v View, sel string) {
+	dom_mount(v.root, sel)
+	mut own := unsafe { v.own }
+	own.enter()
+}
+
 // dispose tears the view down: its effects stop, the rows of its blocks and its
 // DOM listeners go, its root leaves the page, and every node handle is given
 // back. A view that was disposed already, or never built, is left alone.
@@ -90,9 +101,9 @@ fn (mut o Owned) drop(root NodeRef, detach bool) {
 		return
 	}
 	o.gone = true
-	for mut e in o.effects {
-		e.dispose()
-	}
+	vcsr.change_begin()
+	o.stop_effects()
+	o.leave()
 	for b in o.blocks {
 		b.drop(b.p)
 	}
@@ -106,10 +117,17 @@ fn (mut o Owned) drop(root NodeRef, detach bool) {
 	}
 	dom_release_all(o.slots)
 	dom_release(root)
-	o.effects = []
 	o.blocks = []
 	o.listeners = []
 	o.slots = []
+	vcsr.change_end()
+}
+
+fn (mut o Owned) stop_effects() {
+	for mut e in o.effects {
+		e.dispose()
+	}
+	o.effects = []
 }
 
 // --- DOM listeners -------------------------------------------------------------
@@ -452,6 +470,7 @@ pub fn bind_classes_ctx(mut ins Instance, i int, ctx voidptr, get fn (ctx voidpt
 
 @[heap]
 struct IfBind {
+	own    &Owned // the view it is in
 	anchor NodeRef
 	ctx    voidptr
 	pick   fn (ctx voidptr) int              = unsafe { nil }
@@ -493,6 +512,16 @@ fn patch_if(p voidptr) {
 	dom_insert_before(row.root, b.anchor)
 	b.row = row
 	b.shown = branch
+	if b.own.live {
+		b.row.own.enter()
+	}
+}
+
+fn enter_if(p voidptr) {
+	mut b := unsafe { &IfBind(p) }
+	if b.shown >= 0 {
+		b.row.own.enter()
+	}
 }
 
 // drop_if is what the view that holds the block does when it goes away. The
@@ -512,14 +541,16 @@ fn drop_if(p voidptr) {
 // that holds exists: the one it replaces is disposed.
 pub fn bind_if_ctx(mut ins Instance, i int, ctx voidptr, pick fn (ctx voidptr) int, build fn (ctx voidptr, branch int) View) {
 	b := &IfBind{
+		own:    ins.own
 		anchor: ins.own.slots[i]
 		ctx:    ctx
 		pick:   pick
 		build:  build
 	}
 	ins.own.blocks << Block{
-		drop: drop_if
-		p:    voidptr(b)
+		enter: enter_if
+		drop:  drop_if
+		p:     voidptr(b)
 	}
 	ins.own.effects << vcsr.view_effect_ctx(patch_if, voidptr(b))
 }

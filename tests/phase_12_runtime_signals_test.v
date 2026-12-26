@@ -10,7 +10,7 @@
 //   v -enable-globals test tests/phase_12_runtime_signals_test.v
 module main
 
-import vcsr { effect, effect_ctx, effect_handle, effect_handle_ctx, signal, untrack_begin, untrack_end, view_effect_ctx }
+import vcsr { Signal, effect, effect_ctx, effect_handle, effect_handle_ctx, signal, untrack_begin, untrack_end, view_effect_ctx }
 
 fn test_get_set_update() {
 	mut s := signal(10)
@@ -504,4 +504,47 @@ fn test_the_page_is_patched_after_a_flush_is_cut() {
 	assert c.label == '2 items'
 	c.n.set(5) // the loop is over, and its effects work again
 	assert c.n.peek() == 0
+}
+
+// --- a signal for the whole app -----------------------------------------------
+
+const names = signal([]string{})
+const ages = signal(map[string]int{})
+const total = signal(0)
+
+fn the_names() &Signal[[]string] {
+	return names
+}
+
+fn the_ages() &Signal[map[string]int] {
+	return ages
+}
+
+@[heap]
+struct Seen {
+mut:
+	text string
+}
+
+fn see(ctx voidptr) {
+	mut s := unsafe { &Seen(ctx) }
+	s.text = '${the_names().get()} ${the_ages().get()} ${total.get()}'
+}
+
+// V calls a method that wants a `mut` signal on a copy of what the_names() returns
+fn test_a_signal_that_a_function_returns_is_no_copy() {
+	seen := &Seen{}
+	mut e := effect_handle_ctx(see, voidptr(seen))
+	assert names.subscriber_count() == 1 && ages.subscriber_count() == 1
+	the_names().set(['ana'])
+	the_names().update(fn (list []string) []string {
+		return ['bea', ...list]
+	})
+	the_ages().set({
+		'ana': 7
+	})
+	total.set(2)
+	assert seen.text == "['bea', 'ana'] {'ana': 7} 2"
+	e.dispose()
+	assert names.subscriber_count() == 0 && ages.subscriber_count() == 0
 }

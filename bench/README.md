@@ -51,9 +51,10 @@ Keep the current `+=` serializer; **do not** adopt `Slice`, and **do not** adopt
 the naive `Builder`. Both are premature for a per-build front end already running
 in microseconds.
 
-**Revisit if** "inline composition" (see `docs/COMPONENTS.md`) starts merging
-many child components into one large template — that could make single templates
-big enough for the `+=` O(n²) to bite. If so, fix it with a *measured*
+**Revisit if** templates get big enough for the `+=` O(n²) to bite. Child components
+do not make them so: each keeps a template of its own (see
+[docs/COMPONENTS.md](../docs/COMPONENTS.md#why-it-is-not-merged-into-the-parent)). If it
+happens, fix it with a *measured*
 geometric-growth builder (e.g. a manually grown `[]u8`, or a `Builder` not
 threaded through `mut` recursion), and use this benchmark as the regression
 guard.
