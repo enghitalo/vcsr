@@ -619,11 +619,14 @@ fn test_the_command_knows_the_components_beside_a_file_and_refuses_a_circle() {
 	one := os.exec([vcsr_exe, 'gen', os.join_path(dir, 'ant')])
 	assert one.exit_code == 0, one.output
 	assert os.exists(os.join_path(dir, 'ant.gen.v')) && !os.exists(os.join_path(dir, 'bee.gen.v'))
-	// what is wrong with another one is told only if the one that is asked for cannot do
+	// what is wrong with another one is told only if the one that is asked for needs it
 	os.write_file(os.join_path(dir, 'bee.v'), 'module main\n')!
 	missing := os.exec([vcsr_exe, 'gen', os.join_path(dir, 'ant')])
 	assert missing.exit_code != 0 && missing.output.contains('there is no component Bee beside Ant'), missing.output
 	assert missing.output.contains('bee: no @[vcsr.Component] struct found in logic file')
+	os.write_file(os.join_path(dir, 'ant.html'), '<p>{{ nope }}</p>')!
+	own := os.exec([vcsr_exe, 'gen', os.join_path(dir, 'ant')])
+	assert own.output.contains('unknown reference "nope"') && !own.output.contains('bee:'), own.output
 	os.write_file(os.join_path(dir, 'ant.html'), '<p>{{ n }}</p>')!
 	alone := os.exec([vcsr_exe, 'gen', os.join_path(dir, 'ant')])
 	assert alone.exit_code == 0, alone.output
