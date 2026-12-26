@@ -73,10 +73,8 @@ fn (mut p Parser) read_attrs() []ast.Attr {
 		if p.has('=') {
 			p.pos++
 			p.skip_ws()
-			value = p.read_attr_value() or {
-				p.pos = p.src.len // a quote with no end: the browser has no tag here
-				return []
-			}
+			// (a quote with no end takes the rest of the page, and the browser has no tag there)
+			value = p.read_attr_value() or { return [] }
 		}
 		attrs << ast.Attr{
 			name:  name

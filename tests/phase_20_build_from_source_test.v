@@ -10,6 +10,7 @@ module main
 
 import encoding.binary
 import enghitalo.vanilla.socket
+import net
 import os
 import vcsr.bundle { Bundle }
 import vcsr.component { Component }
@@ -338,10 +339,16 @@ fn test_a_build_removes_what_the_one_before_left_and_nothing_else() {
 	}
 	put(dir, 'dist/.part/core.wasm', 'of a build that was stopped')
 	put(dir, 'src/styles.css', 'p { color: blue }')
+	// what is not in the folder is nothing that a build wrote
+	put(dir, 'mine.txt', 'of the user')
+	manifest := first.text('manifest.json')!
+	put(dir, 'dist/manifest.json', manifest.replace('"entries": [', '"entries": [{"name": "../mine.txt"},'))
+	assert os.read_file('${dir}/dist/manifest.json')! != manifest
 	second := bundle.build(dir)!
 	mut expected := second.names()
 	expected << mine
 	assert os.ls('${dir}/dist')!.sorted() == expected.sorted()
+	assert os.exists('${dir}/mine.txt')
 	assert first.has(first.find('app.*.css')!.name + '.br') && !second.has(second.find('app.*.css')!.name + '.br')
 }
 
@@ -492,10 +499,37 @@ fn test_the_server_wants_a_port_of_its_own() {
 	taken := socket.create_server_socket(0)!
 	port := socket.local_port(taken)
 	serve.run('${dir}/dist', port) or {
-		assert err.msg().starts_with('port ${port} is not free (')
-		assert err.msg().ends_with('): say another one with --port')
+		assert err.msg() == 'port ${port} has another server: say another one with --port'
 		return
 	}
+}
+
+fn test_the_server_starts_again_with_the_page_still_open() {
+	dir := comes_with('again', {})
+	bundle.build(dir)!
+	// a server that ended, and a browser that did not close its connection yet
+	first := socket.create_server_socket(0)!
+	port := socket.local_port(first)
+	mut browser := net.dial_tcp('127.0.0.1:${port}')!
+	os.fd_close(C.accept(first, unsafe { nil }, unsafe { nil }))
+	os.fd_close(first)
+	child := os.fork()
+	if child == 0 {
+		serve.run('${dir}/dist', port) or { put(dir, 'said', err.msg()) }
+		exit(0)
+	}
+	mut is_there := false
+	for !is_there && !os.exists('${dir}/said') {
+		time.sleep(5 * time.millisecond)
+		if mut c := net.dial_tcp('127.0.0.1:${port}') {
+			c.close()!
+			is_there = true
+		}
+	}
+	C.kill(child, C.SIGKILL)
+	os.wait()
+	browser.close()!
+	assert is_there
 }
 
 // --- what is compiled ----------------------------------------------------------
@@ -648,7 +682,7 @@ fn test_a_closure_works_or_is_an_error_of_the_build() {
 		return
 	}
 	dir := app('closure', hello)
-	put(dir, 'src/more.v', "module main\n\nstruct Sum {\nmut:\n\tn int\n}\n\nfn (mut s Sum) change(f fn (n int) int) {\n\ts.n = f(s.n)\n}\n\nfn (mut s Sum) add(x int) {\n\ts.change(fn [x] (n int) int {\n\t\treturn n + x\n\t})\n}\n\n@[export: 'more']\nfn more() int {\n\tmut s := Sum{}\n\ts.add(2)\n\treturn s.n\n}\n")
+	put(dir, 'src/more.v', "module main\n\nstruct Sum {\nmut:\n\tn int\n}\n\nfn (mut s Sum) change(f fn (n int) int) {\n\ts.n = f(s.n)\n}\n\nfn (mut s Sum) add(x int) {\n\tif x > 100 {\n\t\treturn\n\t}\n\ts.change(fn [x] (n int) int {\n\t\treturn n + x\n\t})\n}\n\n@[export: 'more']\nfn more() int {\n\tmut s := Sum{}\n\ts.add(2)\n\treturn s.n\n}\n")
 	err := build_error(dir)
 	if os.exists(os.join_path(@VEXEROOT, 'vlib', 'builtin', 'closure', 'closure_wasm32.c.v')) {
 		assert err == ''

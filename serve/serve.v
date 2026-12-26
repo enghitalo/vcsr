@@ -69,10 +69,10 @@ fn (s &Site) read_page() string {
 pub fn run(dist string, port int) ! {
 	// vanilla would share the port with another server that does the same, as a `vcsr serve` of
 	// another app does, and each would get some of the requests
-	mut alone := net.listen_tcp(.ip, '0.0.0.0:${port}') or {
-		return error('port ${port} is not free (${err.msg()}): say another one with --port')
+	if mut other := net.dial_tcp('127.0.0.1:${port}') {
+		other.close() or {}
+		return error('port ${port} has another server: say another one with --port')
 	}
-	alone.close()!
 	mut s := site(dist)!
 	mut backend := server.IOBackend.epoll
 	$if darwin {
