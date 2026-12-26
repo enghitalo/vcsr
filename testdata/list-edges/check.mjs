@@ -7,11 +7,11 @@ import { readFileSync } from 'node:fs';
 
 const lines = (file) => readFileSync(new URL(file, import.meta.url), 'utf8').trimEnd().split('\n');
 
-export default async (page, { ok }) => {
+export default async (page, { ok, stats }) => {
   const app = () => page.evaluate(() => document.querySelector('#app').innerHTML);
   const run = (cmd) => page.fill('#app .run', cmd);
   const text = (sel) => page.textContent(`#app ${sel}`);
-  const handles = () => page.evaluate(async () => (await import('./vcsr_host.js')).stats().handles);
+  const handles = async () => (await stats()).handles;
 
   const steps = lines('./steps.txt'), renders = lines('./renders.txt');
   let first = -1;

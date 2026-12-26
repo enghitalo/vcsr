@@ -332,7 +332,7 @@ pub fn (c &Component) codegen() !Generated {
 // row of a block (`r2_` is the row of slot 2, `r2e0_` its first @else branch,
 // `r2_r0_` a row inside that row). First the static skeleton + slot table,
 // embedded as a plain const; then what each slot binds to: TOP-LEVEL fns
-// (closure-free, so they run on wasm — see signal.v / docs/WEB-API-SUPPORT.md)
+// (closure-free, so they run on wasm — see signal.v)
 // that take the component, or the row of the @for the template is in, as a
 // `voidptr` ctx (see scope.v).
 fn (c &Component) emit_template(mut b strings.Builder, id string, ct slots.CompiledTemplate, sc Scope) ! {

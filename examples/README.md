@@ -1,12 +1,11 @@
 # vcsr examples
 
-Each example with a `src/entry_d_wasm_browser.v` builds to a browser
-`core.wasm` and renders in a real browser:
+Each one but the last two is a folder that `vcsr build` compiles to a page:
 
 ```sh
-vcsr wasm examples/<name>/src      # gen + compile → examples/<name>/wasm/
-vcsr serve examples/<name>/wasm    # open http://localhost:3000
-make examples                      # build all of them and check each in Chrome
+vcsr build examples/<name>      # examples/<name>/src → examples/<name>/dist
+vcsr serve examples/<name>      # open http://localhost:3000
+make examples                   # build all of them and check each in Chrome
 ```
 
 | Example | Demonstrates | Renders |
@@ -29,7 +28,8 @@ then four pages for events and fields: what vcsr adds
 ([`typing-edges`](../testdata/typing-edges)), and what the browser does by itself, with
 fields ([`user-edges`](../testdata/user-edges)) and with buttons, labels and the Tab key
 ([`control-edges`](../testdata/control-edges)); and, for components inside components,
-[`component-edges`](../testdata/component-edges).
+[`component-edges`](../testdata/component-edges); and an app that uses the standard library of
+V, [`library`](../testdata/library).
 
 New examples land with the roadmap features they demonstrate, each with a
 screenshot in its README taken by
@@ -52,6 +52,6 @@ and emits `name.gen.v`: plain V implementing `view()`/`style()`, which stock `v`
 compiles. Reactivity is fine-grained signals: a write updates only the slot
 nodes that read it.
 
-An example's `wasm/` directory holds the committed page (`index.html`) and its
-entry (`app.js`); `vcsr wasm` adds the generated `core.wasm` and `vcsr_host.js`
-(the browser side of the DOM ABI, rewritten on every build).
+An example's `index.html` is its page: vcsr writes a plain one for an app that has none. What
+starts the app is not there, because vcsr writes that too, except in [styling](styling),
+whose page starts with two components.

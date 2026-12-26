@@ -1,12 +1,8 @@
 // Serve a built vcsr bundle with the vanilla HTTP server. vcsr's job ends at
 // emitting the `dist/` directory; vanilla's `static_assets` serves it.
 //
-// The `vcsr build` CLI is the remaining roadmap, so this resolves a bundle to
-// serve in this order — and, since a `dist/` is generated output (not committed),
-// builds the fixture app on the fly so `v run` works out of the box:
-//   1. $VCSR_DIST                       (point it anywhere)
-//   2. ./dist next to this file         (what `vcsr build` would emit here)
-//   3. ../../testdata/fixture-app/dist  (built from its committed build/ wasm if absent)
+// It serves $VCSR_DIST, a ./dist next to this file, or else the fixture app, which it builds
+// (its module comes with it) so that `v run` works out of the box.
 module main
 
 import enghitalo.vanilla.core

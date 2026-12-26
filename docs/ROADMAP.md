@@ -44,10 +44,10 @@ ships an example under `examples/` whose README shows a screenshot taken by
 
 ## Milestone 3 — apps
 
-- [ ] **8. `vcsr build` from V sources**
-  The V→wasm recipe becomes a library call (`--release` honoured); `vcsr build`
-  compiles `src/` triplets, generates the wasm entry, ships the one loader and
-  an `index.html` with `#app`.
+- [x] **8. `vcsr build` from V sources**
+  An app is a folder of components: `vcsr build` finds the one that the page starts with,
+  writes the entry, compiles it all (`--release` for size), and makes the page around it,
+  with the one loader. V's library works there too (`testdata/library`).
 - [ ] **9. Client-side router** ★ `examples/router`
   Routes from `app.json` in one `core.wasm`; History API navigation, links,
   deep links.
@@ -63,7 +63,7 @@ ships an example under `examples/` whose README shows a screenshot taken by
   newest V and vanilla.
 - [ ] **12. Docs** — README quickstart; one status/feature matrix; merge the
   overlapping docs; document the real host ABI; remove stale claims.
-- [ ] **13. Size** — find where v3's ~205 KB counter goes; `-Oz` / `wasm-opt`
-  for `--release`.
+- [ ] **13. Size** — a release of the counter is 57 KB (20 KB with brotli) since item 8,
+  which exports only what the page calls; see what is in it, and what `wasm-opt` adds.
 - [ ] **14. Upstream** — report the six V v3 issues from the review (with the
   minimal reproductions), once the maintainer OKs filing them.

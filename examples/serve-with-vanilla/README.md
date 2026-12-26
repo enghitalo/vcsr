@@ -10,9 +10,9 @@ Serve a built vcsr bundle (`dist/`) with the
 v run examples/serve-with-vanilla/main.v        # → http://localhost:3000  (Ctrl-C to stop)
 curl -s -D- -o/dev/null http://localhost:3000/core.9f3a1c.wasm   # Content-Type: application/wasm
 
-# serve a different bundle (build it first — dist/ is generated, not committed):
-vcsr build testdata/dashboard-app
-VCSR_DIST=testdata/dashboard-app/dist  v run examples/serve-with-vanilla/main.v
+# serve another app:
+vcsr build examples/counter --release
+VCSR_DIST=examples/counter/dist  v run examples/serve-with-vanilla/main.v
 ```
 
 It resolves the bundle in order: `$VCSR_DIST` → `./dist` → the fixture app, which
@@ -20,12 +20,8 @@ it **builds on the fly** if its (generated, un-committed) `dist/` is absent. Nee
 `vanilla` on V's module path — `v install enghitalo.vanilla` (or
 `ln -s /path/to/vanilla ~/.vmodules/vanilla`).
 
-> The `vcsr build` CLI is the remaining roadmap; today the bundle is produced by
-> a library call — `bundle.build('testdata/fixture-app', release: true)` writes a
-> `dist/` with hashed names, `.br`/`.gz` siblings, and a manifest. This is a real
-> per-core epoll server; if you only want to *see* a bundle render in a browser,
-> [tools/browser-smoke](../../tools/browser-smoke) does that with a lighter
-> single-process server.
+To serve an app as it is, `vcsr serve <app>` does the same. This is for a server of your
+own, with other routes beside the page.
 
 [main.v](main.v) is the whole integration: point `static_assets.new` at the
 `dist/` that `vcsr build` wrote, then call `assets.respond_into(req, mut out)`

@@ -15,4 +15,7 @@ what each form field holds. Both backends must produce it:
   wasm build, then checks what only a browser has: SVG and table elements, the options of
   a `<select>`, and the focus in a component that moves (`make examples`).
 
+`app.json` says that the page starts with `Page`: `Ask`, which only the native test uses, is
+in no other component either.
+
 It is a test fixture, not an example: `make screenshots` skips it.

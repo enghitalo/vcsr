@@ -9,17 +9,11 @@ code-splitting story from [docs/DESIGN.md](../../docs/DESIGN.md).
 > today, end to end. The router/chunk plan this app relies on *is* implemented
 > (phase 06): `router.plan(...)` produces exactly the core/lazy split below.
 >
-> **`vcsr build` does not apply here.** Bundling needs a browser-ABI `core.wasm`,
-> which V can't emit from these `.v` components yet — so this app ships no
-> `build/`+`app.json` and `vcsr build ./src` errors by design. What you *can* run:
+> **It does not build yet.** What does is a component of it that uses nothing of that:
 
 ```sh
-# generate a component's plain-V view()/style() (works for the simple ones):
 vcsr gen src/shared/button
 vcsr gen src/components/not_found
-
-# for a full, bundleable app today, see the C→wasm demo:
-vcsr build ../../testdata/dashboard-app && vcsr serve ../../testdata/dashboard-app/dist
 ```
 
 ## What it demonstrates

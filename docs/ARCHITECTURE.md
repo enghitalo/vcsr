@@ -138,14 +138,15 @@ Key properties the phase-04 spec pins down:
 ## Build flow
 
 ```sh
-vcsr build ./src --out dist     # 1) scan .v for @[vcsr.Component], pair with .html/.css
-                                # 2) parse templates/styles, type-check refs
-                                # 3) emit *.gen.v (plain V) + scoped app.css
-                                # 4) invoke stock `v` (v -cc clang → WASI SDK) to compile .v + .gen.v → wasm
-                                # 5) bundle: hashing, brotli, manifest (phases 08–10)
+vcsr build <app>                # 1) pair each .v of <app>/src with its .html/.css (component/)
+                                # 2) parse templates/styles, check the references
+                                # 3) write *.gen.v (plain V), and the entry that starts the page
+                                # 4) stock `v` compiles it all to C, and the clang of a wasi-sdk
+                                #    that to core.wasm (toolchain/)
+                                # 5) bundle: hashing, compression, the page (bundle/)
 ```
 
-Steps 1–3 are pure vcsr (parsers + codegen). Step 4 shells out to an
+Steps 1–3 are pure vcsr (parsers + codegen). Step 4 runs an
 **unmodified** `v`. That separation is the whole point: vcsr can do everything a
 modern frontend compiler does without a single change to the V language.
 
@@ -160,5 +161,5 @@ modern frontend compiler does without a single change to the V language.
   something inline `$vui('…')` strings never get.
 - **The dialect evolves in vcsr.** New template features ship in the vcsr parser,
   not in a V release.
-- **Codegen is inspectable.** `*.gen.v` is readable plain V you can open, diff,
-  and debug (with source maps back to the `.html`).
+- **Codegen is inspectable.** `*.gen.v` is readable plain V you can open, diff
+  and debug.

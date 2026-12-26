@@ -10,8 +10,8 @@ static `class`, and an ancestor theming a descendant.
 ## Run it
 
 ```sh
-vcsr wasm examples/styling/src
-vcsr serve examples/styling/wasm     # open http://localhost:3000
+vcsr build examples/styling
+vcsr serve examples/styling     # open http://localhost:3000
 ```
 
 **Dark** toggles the panel's dark theme and **Size** switches its font size.
@@ -47,11 +47,13 @@ In the template ([src/panel.html](src/panel.html)):
 Each component's scoped stylesheet travels with its compiled template. The
 first `view()` of a component adds it to `<head>`, once. The native mock records
 it instead, readable through `runtime.styles()`. That is why
-[wasm/index.html](wasm/index.html) holds only page styles.
+[index.html](index.html) holds only page styles.
 
 ## Files
 
 - the triplets `panel.{v,html,css}` and `badge.{v,html,css}`
-- a browser entry that mounts both views into `#app`, and a native entry
+- [src/entry_d_wasm_browser.v](src/entry_d_wasm_browser.v), which puts both on the page: vcsr
+  writes that for a page that starts with one component, and leaves this one alone
+- [index.html](index.html), the page around them, with the styles of the whole page
 - the native test [src/styling_test.v](src/styling_test.v) (`make test`)
 - the browser check [check.mjs](check.mjs) (`make examples`)

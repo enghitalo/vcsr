@@ -8,8 +8,8 @@ say what the user did.
 ## Run it
 
 ```sh
-vcsr wasm examples/forms/src
-vcsr serve examples/forms/wasm     # open http://localhost:3000
+vcsr build examples/forms
+vcsr serve examples/forms     # open http://localhost:3000
 ```
 
 Type a name and press Enter to book; Esc starts over. `make screenshots` re-runs
@@ -91,7 +91,7 @@ HTML's other boolean attributes. Any other shows its value: `:aria-expanded="ope
 ## Files
 
 - the triplet `booking.{v,html,css}`
-- a browser entry that mounts the view into `#app`, and a native entry
+- [index.html](index.html), the page around it, with the styles of the whole page
 - the native test [src/booking_test.v](src/booking_test.v) (`make test`), which types,
   chooses and presses keys on the mock DOM
 - the browser check [check.mjs](check.mjs) (`make examples`)

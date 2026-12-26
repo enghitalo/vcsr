@@ -1,12 +1,14 @@
-# wasm-reactive — Gate 1, proven: compiled-V reactivity running in wasm
+# wasm-reactive — the first proof: compiled-V reactivity running in wasm
 
 A runnable proof that a vcsr-style component **can** compile to browser-ABI wasm
 (Path 2: `v -cc clang` + wasi-sdk) and **run** — a reactive counter whose signal
 write re-renders through an imported `(ptr,len)` host call. It also pins down the
 one thing that blocks the *stock* runtime from doing this today.
 
-This is the empirical companion to [WEB-API-SUPPORT.md](../../WEB-API-SUPPORT.md)
-"Gate 1" and the corrected §2.1 of [WASM-PATHS-ANALYSIS.md](../../WASM-PATHS-ANALYSIS.md).
+> Of June 2026. The runtime has been closure-free since, and `vcsr build` compiles every
+> component this way (see the [examples](../../../examples)).
+
+This is the empirical companion to §2.1 of [WASM-PATHS-ANALYSIS.md](../../WASM-PATHS-ANALYSIS.md).
 
 ## The finding: V capturing closures trap on wasm
 

@@ -1,7 +1,7 @@
 # vcsr CLI
 
-The command-line front door to the implemented compiler. The pipeline (phases
-01–11) lives in libraries; this binary wires them into the commands below.
+The command-line front door to the compiler, whose parts are libraries: this binary wires
+them into the commands below.
 
 ## Build & install
 
@@ -29,67 +29,68 @@ binary atomically (build to a temp, then rename), so it's safe to run in place.
 ## Commands
 
 ```
-vcsr gen    <triplet|dir>       generate <name>.gen.v for a triplet (or each in a dir)
-vcsr wasm   <src> [--out DIR]   gen + compile a component src dir → core.wasm + vcsr_host.js
-vcsr build  <app> [--release]   bundle an app dir → <app>/dist (hashing, br/gz, manifest)
-vcsr serve  <dist> [--port N]   serve a dir over HTTP (sets Content-Type: application/wasm)
+vcsr build  <app> [--release]   compile the components in <app>/src → <app>/dist
+vcsr serve  <app> [--port N]    serve <app>/dist (or a dist/) with the vanilla HTTP server
+vcsr gen    <src|component>     only write the V of the components: <name>.gen.v
+vcsr wasm   <src> [--out DIR]   only core.wasm + vcsr_host.js, for a page of your own
 vcsr update [--rebuild]         git pull + rebuild + reinstall this binary
 vcsr version | help
 ```
 
-### `gen` — triplet → plain-V `view()`/`style()`
+### `build` — a folder of components → a page
 
 ```sh
-vcsr gen examples/counter/src/counter
-# ✓ generated examples/counter/src/counter.gen.v  (compiles_with_stock_v=true)
+vcsr build examples/counter
+# ✓ examples/counter → examples/counter/dist, which starts with Counter
 ```
 
-### `wasm` — component → browser-ABI `core.wasm` + a runnable bundle
+It writes the V of each component in `<app>/src` (as `gen` does), and that of the entry, has
+V and the clang of a [wasi-sdk](https://github.com/WebAssembly/wasi-sdk/releases) compile
+them (`/opt/wasi-sdk`, or where `WASI_SDK` says), and makes the page around the module.
 
-Regenerates every triplet's `*.gen.v` in `<src>`, then compiles the components
-(+ the vcsr runtime) to wasm via Path 2 (`v -cc clang` + wasi-sdk), using the
-runtime's host-owned-DOM backend (`-d wasm_browser`). Next to `core.wasm` it
-writes:
+An app is no more than its components. What vcsr finds out by itself can be said instead:
 
-- `vcsr_host.js` — the browser side of the DOM ABI + a WASI shim. **Owned by
-  vcsr**: rewritten on every build so it always matches the module's imports.
-- `app.js` + `index.html` — defaults, written only if absent (yours are never
-  clobbered). `app.js` just imports `boot()` from `./vcsr_host.js`; vcsr warns
-  if an existing `app.js` doesn't.
+| | by itself | to say it |
+|---|---|---|
+| what the page starts with | the component that no other uses, or the one called `App` | `app.json`: `{"routes": [{"path": "/", "component": "Home"}]}`, or export a `boot` of your own (as [styling](../../examples/styling) does) |
+| the page | one with a `<div id="app">` | `<app>/index.html`: vcsr adds the tags that load the app at the end of its `<head>` |
+| its title | the name of the folder | `app.json`: `{"name": "My app"}`, for the default page |
+| styles for the whole page | none, only those of the components | `src/styles.css` |
+
+The rest of the V in `src/`, in modules of its own too, is compiled with the components, and
+so is the C that it names (`#flag`, `#include`). A `fn main()` there does not run in the page:
+what comes first goes in the `on_mount()` of the component that it starts with.
+
+A build is quick unless it is a release: `--release` compiles for size, leaves out the names
+of functions and writes a `.gz` and a `.br` beside each file (the `.br` needs `node`). It is
+what `-prod` is to V: `$if prod` is true, `assert` is left out, the file of an `$embed_file` is
+in the module, and what V warns about is an error. A quick build only shows the warnings, and
+an `$embed_file` is an error in it, as V would look for the file when the page asks for it.
+
+A new build takes away what the one before wrote in `dist/`, and nothing else: a picture, or
+the icon of the page, can be copied there. The page looks for its files at the root of the
+site, so it can't be in a folder of it yet. Under a `Content-Security-Policy` it needs
+`'wasm-unsafe-eval'` in `script-src`, and `'unsafe-inline'` in `style-src` for the styles of
+the components.
+
+An app that has no components in `src/` brings its module in `build/`, as
+the two in [testdata](../../testdata) do.
+
+### `serve` — see it
 
 ```sh
-WASI_SDK=/opt/wasi-sdk vcsr wasm examples/counter/src
-# ✓ examples/counter/wasm/core.wasm (…)
-vcsr serve examples/counter/wasm           # then open the printed URL
+vcsr serve examples/counter --port 3000     # Ctrl-C to stop
 ```
 
-See [examples/counter/wasm](../../examples/counter/wasm) and
-[docs/WASM-PATHS-ANALYSIS.md](../../docs/WASM-PATHS-ANALYSIS.md) §2.1 (why the
-backend is map-free + closure-free).
+A real per-core epoll server (vanilla), with the content types, the compression and the
+caching that a `dist/` is made for. It takes up a new build by itself.
 
-### `build` — bundle a prebuilt app
+### `gen` and `wasm` — the parts
 
-```sh
-vcsr build testdata/dashboard-app --release
-# ✓ built testdata/dashboard-app → testdata/dashboard-app/dist/
-```
+`vcsr gen <src>` writes a `<name>.gen.v` for each component of a folder, or of one
+(`examples/counter/src/counter`): the plain V behind `view()`, for the native tests of a
+component and for whoever wants to read it. The file of a component that is gone goes too.
 
-`build` bundles an app that ships a prebuilt `build/*.wasm` + `app.json` (the
-`testdata/*` apps). To compile wasm from a V component instead, use `wasm`.
-
-### `serve` — serve a bundle (or a `wasm` output dir)
-
-```sh
-vcsr serve testdata/dashboard-app/dist --port 3000     # Ctrl-C to stop
-```
-
-A real per-core epoll server (vanilla) that sets `application/wasm`. To just *see*
-a bundle render in a browser, [tools/browser-smoke](../../tools/browser-smoke)
-uses a lighter single-process server.
-
-## End-to-end
-
-```sh
-vcsr wasm  examples/counter/src && vcsr serve examples/counter/wasm   # compiled-V counter in the browser
-vcsr build testdata/dashboard-app && vcsr serve testdata/dashboard-app/dist
-```
+`vcsr wasm <src>` compiles the module as `build` does, and stops there: a `core.wasm`, and a
+`vcsr_host.js` whose `boot('./core.wasm')` runs it on a page of your own, and gives it what
+the app exports for it to call (`@[export: 'name']`).

@@ -2,10 +2,10 @@
 // of each @if / @else-if / @else chain only the branch that holds is in the DOM,
 // a row's own bindings and handlers are live, and a row that goes away gives
 // back everything it took.
-export default async (page, { ok }) => {
+export default async (page, { ok, stats }) => {
   const has = (sel) => page.evaluate((s) => document.querySelectorAll(`#app ${s}`).length, sel);
   const text = (sel) => page.textContent(`#app ${sel}`);
-  const handles = () => page.evaluate(async () => (await import('./vcsr_host.js')).stats().handles);
+  const handles = async () => (await stats()).handles;
 
   ok(await has('.empty') === 1 && await has('.one') === 0 && await has('.many') === 0,
     'unread == 0: only the @if branch exists');
