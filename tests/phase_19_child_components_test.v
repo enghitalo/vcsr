@@ -762,6 +762,23 @@ fn test_what_waits_for_the_effects_runs_when_all_have_run() {
 	assert l.take() == 'effect 1 second 1 after 1 effect 2 second 2 after 2 effect 3 second 3 after 3'
 }
 
+// what is written in a change of several steps is there at once, and its effects run when
+// the change is over
+fn test_effects_wait_for_the_end_of_a_change() {
+	mut l := &Log{}
+	vcsr.effect_ctx(log_second, voidptr(l))
+	l.take()
+	vcsr.change_begin()
+	l.n.set(7)
+	vcsr.change_begin()
+	l.n.set(8)
+	vcsr.after_flush(log_after, voidptr(l))
+	vcsr.change_end()
+	assert l.take() == '' && l.n.get() == 8
+	vcsr.change_end()
+	assert l.take() == 'second 8 after 8'
+}
+
 // --- hooks -----------------------------------------------------------------------------
 
 // Probe is a component as vcsr writes them, `<i>{{ name }}</i>`, that says when its hooks
