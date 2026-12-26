@@ -144,7 +144,8 @@ fn new_change() {
 }
 
 // change_begin opens a region that is one change: what a view does as it leaves the page.
-// What waits for the effects (see after_flush) waits for its end too. Regions nest.
+// The effects of what is written in it wait for its end, because until then a part of the
+// view may be left without the @if that guards it. Regions nest.
 pub fn change_begin() {
 	new_change()
 	vcsr_changes++
@@ -153,7 +154,7 @@ pub fn change_begin() {
 // change_end closes the region opened by the matching change_begin.
 pub fn change_end() {
 	vcsr_changes--
-	settle()
+	flush()
 }
 
 // Signal[T] is a reactive cell: a value plus its subscriber effects.
@@ -256,7 +257,8 @@ fn unsubscribe_signal[T](sig voidptr, e &Effect) {
 // Effects run by order, whatever order the writes came in: the ones that only
 // compute state, then the ones that patch the page, each group oldest first. A
 // write made while effects run (by an effect, or by a handler that a node leaving
-// the page fires) queues its effects with the rest. So an @if, which is older than
+// the page fires) queues its effects with the rest, and those of one made while a
+// view leaves the page run when it has left. So an @if, which is older than
 // the row it builds, always acts before that row's bindings do: under
 // `@if="items.len > 0"`, `{{ items[0] }}` never runs on an empty list.
 pub fn (s &Signal[T]) set(v T) {
@@ -347,9 +349,9 @@ fn queue_effect(e &Effect) {
 }
 
 // flush runs the queued effects, and the ones they queue, until none is left.
-// Inside another flush it does nothing: that one gets to them.
+// While a change is going on it does nothing: the end of that one gets to them.
 fn flush() {
-	if vcsr_flushing {
+	if changing() {
 		return
 	}
 	vcsr_flushing = true

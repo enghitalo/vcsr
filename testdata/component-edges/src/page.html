@@ -12,6 +12,7 @@
   <!-- what they show is there no more by the time they leave -->
   <p class="first"><span @if="kids.len > 0"><Life :name="kids[0]" @tell="tell($event)" /><Saver :name="kids[0]" @saved="tell('=' + $event)" /><Guest :name="kids[0]" :all="names" :has="kids.len > 2" :spare="kids[2]" @tell="tell($event)" /></span></p>
   <p class="ticks"><Tick :on="large" :tags="kids" /><Tick @for="note in notes" :on="note.done" :tags="note.tags" /></p>
+  <p class="asks">{{ errors.len }}<button class="b-ask" @click="ask">ask</button><button class="b-done" @click="done">done</button></p>
   <nav>
     <button class="b-title" @click="title.set('two')">title</button>
     <button class="b-large" @click="large.set(!large)">large</button>
