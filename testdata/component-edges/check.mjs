@@ -47,6 +47,14 @@ export default async (page, { ok, stats }) => {
   await click('.b-grow');
   ok(await page.$$eval(at('.branch'), (bs) => bs.length === 402), 'and the page goes on');
 
+  // a dialog beside the page: closing it takes back the error that it still shows
+  const dialog = () => page.$$eval('body > .ask', (all) => all.map((d) => d.textContent).join());
+  await click('.b-ask');
+  const open = await dialog();
+  await click('.b-done');
+  ok(open === 'no name' && await dialog() === '' && await page.$eval(at('.asks'), (p) => p.textContent) === '0askdone',
+    'a view of its own writes what it shows as it leaves');
+
   // nothing is left behind
   const before = await handles();
   for (let i = 0; i < 5; i++) {
