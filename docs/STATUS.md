@@ -19,7 +19,7 @@ Chrome is the only browser that has been tried.
 | `class:name="cond"`, `:class` beside a `class` | ✅ | [styling](../examples/styling) |
 | `@if`, `@else-if`, `@else` | ✅ | [conditional](../examples/conditional) |
 | `@for`, with the index, by `:key` | ✅ | [todo](../examples/todo), [list-edges](../testdata/list-edges) |
-| a `<tr>` right in a `<table>`, for which a browser adds a `<tbody>` | ❌ | write the `<tbody>` ([#34](https://github.com/enghitalo/vcsr/issues/34)) |
+| an error for what a browser would move: a `<div>` in a `<p>`, a `<tr>` right in a `<table>` | ✅ | [template-edges](../testdata/template-edges) |
 
 ## Events and forms
 

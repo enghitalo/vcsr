@@ -5,6 +5,9 @@ numbers are those of the [roadmap](docs/ROADMAP.md).
 
 ## December 2026
 
+- **Markup that a browser would move is an error**, with its line: a `<div>` in a `<p>`, a
+  `<tr>` right in a `<table>`. *Changed:* it used to compile, and then what follows it on the
+  page was not where vcsr looks for it.
 - **One set of documents** (12): a guide, what works, how it works, and this file.
 - **`manifest.json` says what is true of each file** (10): type, `integrity`, whether it can be
   kept for good, and the routes. *Gone:* the fields for chunks, prefetch and optimization levels

@@ -14,4 +14,8 @@ newlines.
 - in Chrome, [`check.mjs`](check.mjs) loads the wasm build and compares
   `#app`'s `innerHTML`, then drives the inputs and buttons (`make examples`).
 
+[`nesting.txt`](nesting.txt) is what Chrome moves, for every element in 153 places of a
+page: a list of places, then the elements that do not stay there. vcsr has to refuse these
+and no others. `tests/phase_01_template_parser_test.v` asks vcsr, and `check.mjs` asks Chrome.
+
 It is a test fixture, not an example: `make screenshots` skips it.

@@ -86,6 +86,9 @@ a signal, a condition that is not a bool, a handler that needs arguments. Where 
 a type (the struct is in another file, or the expression is a longer one), V does, when it
 compiles the generated file.
 
+Markup that a browser would move is an error too, because the page would not be that of the
+template: a `<p>` ends where a `<div>` begins, and the rows of a table go in a `<tbody>`.
+
 ## 3. Using a component
 
 The name of its struct is its tag:
