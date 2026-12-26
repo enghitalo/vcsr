@@ -81,7 +81,7 @@ another site, and an address that none of the routes takes.
 
 | | |
 |---|---|
-| `router.path()` | the path of the address: `/recipes/fried-rice` |
+| `router.path()` | the path of the address, as text: `/recipes/fried-rice`, `/pão` |
 | `router.query('q')` | what the address says of `q` after its `?`, or `''` |
 | `router.visit('/saved')` | leads there, as a link does |
 | `router.visit('?q=rice', replace: true)` | the same page with another query, in place of the address there is: the way back does not go by it |
