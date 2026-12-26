@@ -164,6 +164,7 @@ fn test_what_a_file_exports_and_whether_it_has_the_main() {
 // @[export: \'no\'] and fn main() here are a comment
 /* @[export: \'nor\'] */
 const text = \'@[export: "nope"] fn main() {}\'
+#define SAYS fn main() { it\'s C }
 
 @[export: \'boot\'; inline]
 fn a() {}
@@ -288,6 +289,7 @@ fn test_a_folder_of_components_is_all_it_takes() {
 	assert !holds(small, 'Hello__view')
 	name := small.find('core.*.wasm')!
 	assert small.bytes(name)!.len < quick.bytes(core)!.len
+	assert small.bytes(name)!.len < 51_000 // with -O2 it is 53 KB, and 49 KB with -Oz
 	assert small.bytes(name + '.gz')!.len < small.bytes(name)!.len
 	assert !os.exists('${dir}/dist/${core}')
 	// the page can call what the app exports, and what nothing uses is not there
@@ -297,6 +299,21 @@ fn test_a_folder_of_components_is_all_it_takes() {
 	assert holds(small, 'again') && !holds(small, 'nobody asks for this')
 	// nothing is left of the work
 	assert !os.exists(os.join_path(os.temp_dir(), 'vcsr_${os.getpid()}'))
+}
+
+fn test_two_builds_at_the_same_time() {
+	if !can_compile(@FN) {
+		return
+	}
+	one := app('one-of-two', hello)
+	two := app('two-of-two', hello)
+	child := os.fork()
+	bundle.build(if child == 0 { two } else { one })!
+	if child == 0 {
+		exit(0)
+	}
+	os.wait()
+	assert os.exists('${one}/dist/index.html') && os.exists('${two}/dist/index.html')
 }
 
 fn test_the_pages_of_an_app_are_all_in_its_one_module() {
