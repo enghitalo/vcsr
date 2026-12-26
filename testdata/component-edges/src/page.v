@@ -3,6 +3,7 @@
 module main
 
 import vcsr { Signal, signal }
+import vcsr.runtime
 import store { Size, Track }
 
 struct Own {
@@ -38,6 +39,8 @@ mut:
 	notes  &Signal[[]Note]   = signal([Note{}, Note{}])
 	said   &Signal[string]   = signal('')
 	names  &Signal[Names]    = signal(Names(['ann', 'bob']))
+	errors &Signal[[]string] = signal([]string{})
+	asked  runtime.View
 }
 
 fn (mut p Page) size() Size {
@@ -100,6 +103,19 @@ fn (mut p Page) deep(levels int) {
 		leaf = Leaf{'${levels - i}', [leaf]}
 	}
 	p.tree.set(leaf)
+}
+
+fn (mut p Page) ask() {
+	p.errors.set(['no name'])
+	mut ask := &Ask{
+		errors: p.errors
+	}
+	p.asked = ask.view()
+	runtime.mount_view(p.asked, 'body')
+}
+
+fn (mut p Page) done() {
+	p.asked.dispose()
 }
 
 fn (mut p Page) swap() {

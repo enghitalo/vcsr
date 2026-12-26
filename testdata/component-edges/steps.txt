@@ -31,6 +31,8 @@ click .b-empty
 click .b-swap
 click .b-swap
 click .b-title
+click .b-ask
+click .b-done
 click .keeper
 click .counts>button:nth-child(1)
 click .b-alive

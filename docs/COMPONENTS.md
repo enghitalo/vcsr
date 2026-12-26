@@ -169,7 +169,7 @@ parent and as a component.
 | make a page with 30 of them | 0.3 ms | 0.45 ms | 3 to 5 µs |
 | a write that the 30 follow | 0.1 ms | 0.1 ms | nothing |
 
-Each component takes 330 B of the module's memory.
+Each component also takes 330 B more of the module's memory.
 
 A page would need some 200 components that are used once to be ready a millisecond
 earlier. The price would be their markup and code again in each place, and a second way to
@@ -199,7 +199,8 @@ again and loses the focus, the selection and what is typed.
 | `fn (mut c Chart) on_destroy()` | before it leaves the page: by an `@if`, an `@for`, or with the view around it |
 
 - The components in a component are mounted before it, and leave after it.
-- Its elements are still on the page in `on_destroy()`, but no longer follow its signals.
+- Its elements are still on the page in `on_destroy()`, but no longer follow its signals:
+  what it writes shows in the rest of the page, once it has left.
   Its props, and those of the components around it that leave with it, have the value from
   before the change that takes it away: the expression may be about something that is gone,
   like the `items[0]` of a list that is empty now. For that, a handler has to write a new
