@@ -25,7 +25,8 @@ pub fn root(comps []Component, name string) !Component {
 		return error('there is no component ${name}, but ${comps.map(it.name).join(', ')}')
 	}
 	mut tops := comps.filter(it.name !in used)
-	if comps.any(it.source != '') {
+	has_routes := comps.any(it.source != '')
+	if has_routes {
 		around := tops.filter(reaches(uses, it.name, routes_name, []))
 		if around.len > 0 && tops.any(it.name == 'App') && !around.any(it.name == 'App') {
 			return error('App has no place for the pages of app.json: put <${routes_name} /> where they go')
@@ -42,7 +43,13 @@ pub fn root(comps []Component, name string) !Component {
 	} else {
 		'no other uses ${tops.map(it.name).join(', ')}'
 	}
-	return error('which component does the page start with? Here ${why}. Call it App, or name it in app.json: {"routes": [{"path": "/", "component": "…"}]}')
+	// (with routes, one that app.json names is a page, which goes inside)
+	way := if has_routes {
+		''
+	} else {
+		', or name it in app.json: {"routes": [{"path": "/", "component": "…"}]}'
+	}
+	return error('which component does the page start with? Here ${why}. Call it App${way}')
 }
 
 // reaches reports whether the component `from` is `to`, or has it in it somewhere.

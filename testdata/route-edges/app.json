@@ -4,8 +4,11 @@
     { "path": "/items/new", "component": "Fresh" },
     { "path": "/items/:id", "component": "Item" },
     { "path": "/café/:dish/", "component": "Item2" },
-    { "path": "/:left/and/:right", "component": "Pair" },
+    { "path": "/:left/and/:type", "component": "Pair" },
     { "path": "/docs/*", "component": "Docs" },
-    { "path": "/old/*", "component": "Old" }
+    { "path": "/old/*", "component": "Old" },
+    { "path": "/moved", "component": "Moved" },
+    { "path": "/ping", "component": "Bounce" },
+    { "path": "/pong", "component": "Bounce" }
   ]
 }

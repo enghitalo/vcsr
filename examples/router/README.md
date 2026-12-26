@@ -47,7 +47,11 @@ around the pages puts it where they go. From [src/app.html](src/app.html):
   `/recipes/new` after `/recipes/:id`, is an error of the build, and so is a component that
   is not there.
 - One more `/` at the end of an address changes nothing.
-- An app that puts `<Routes />` nowhere is its pages, with nothing around them.
+- An app that puts `<Routes />` nowhere is its pages, with nothing around them. It can also
+  put it where it is only at times, as in an `@if` for those who have logged in: the address
+  is another meanwhile, and its page is there when the place is.
+- An app with `/*` has a page for every address of its site: a link to a file there needs a
+  `download`, or a `target`.
 
 ## What a page gets
 
@@ -64,8 +68,9 @@ struct Recipe {
 ```
 
 From one recipe to the next the page stays, and `id` is another: what shows it follows, and
-the rest is as the user left it, like for how many people it is. On the way to another route
-the page goes, with the signals it has.
+the rest is as the user left it, like for how many people it is. The same `id` with another
+query is nothing new to what shows it. On the way to another route the page goes, with the
+signals it has.
 
 What has to last is a constant, and the components that need it have it as a field, like
 `kept` here: `const kept = signal([]string{})`, in [src/cookbook.v](src/cookbook.v). What the
@@ -74,8 +79,9 @@ page of a recipe writes there, the header and the page of the saved ones show.
 ## Links, and the address in V
 
 A link is an `<a href="…">`. The app follows a plain click on one that leads to a page of its
-own. The rest is for the browser, as always: Ctrl and a click, a `target`, a `download`,
-another site, and an address that none of the routes takes.
+own, or to the one it is on with another query. The rest is for the browser, as always: Ctrl
+and a click, a `target`, a `download`, another site, and an address that none of the routes
+takes.
 
 `import vcsr.router` is for the V of a component:
 
@@ -88,15 +94,27 @@ another site, and an address that none of the routes takes.
 | `router.back()` | the button of the browser |
 | `router.encode(text)` | a text as an address can have it: `'?q=${router.encode(text)}'` |
 
-`path()` and `query()` are followed, like a signal. So the links at the top know which one is
-of this page, and the list of recipes keeps no state: [src/recipes.v](src/recipes.v) reads
-the text from the address, and what is typed writes it there.
+`path()` and `query()` are followed, like a signal, and each on its own. So the links at the
+top know which one is of this page, and the list of recipes keeps no state:
+[src/recipes.v](src/recipes.v) reads the text from the address, and what is typed writes it
+there. An app with no routes can do that too: its one page is the one of the address it was
+opened at.
 
-A page starts at its top, or at the `id` that its address names (`/saved#rice`). The way back
-leads to where it was left, and so does loading it again.
+`visit()` never runs a script (`javascript:…`), so it can take what an address says, as in
+`router.visit(router.query('next'))`. That can lead to another site, though.
 
-An address that is opened, or loaded again, has to get the page from the server, though it
-is no file: `vcsr serve` does that, and so does vanilla's `static_assets`.
+The browser takes some 200 addresses in ten seconds, and leaves the rest. The app goes on: it
+shows the last one, and tells the browser when it takes one again.
+
+A page starts at its top, or at the `id` that its address names (`/saved#rice`), when it is
+the window that scrolls. The way back leads to where it was left. So does loading it again, if
+it is as long as it was from the start: an image needs a `width` and a `height` for that.
+
+An address that is opened, or loaded again, has to get the page from the server, though it is
+no file: `vcsr serve` does that, and so does vanilla's `static_assets`. Both take one with a dot
+at its end, like `/recipes/v1.2`, for a file that is not there. `router.encode()` writes the
+dot in another way that the browser reads as one, so a link to
+`'/recipes/${router.encode(name)}'` can be opened whatever the name is.
 
 ## Not there yet
 

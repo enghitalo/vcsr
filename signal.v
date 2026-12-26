@@ -117,13 +117,24 @@ pub fn after_flush(run fn (ctx voidptr), ctx voidptr) {
 	settle()
 }
 
-// settle runs what waits for the effects, in the order it came.
+// settle runs what waits for the effects, in the order it came, and then what came of that. It
+// stops after max_turns of these: two pages that send the user to each other never settle.
 fn settle() {
 	if changing() || vcsr_after_runs {
 		return
 	}
 	vcsr_after_runs = true
+	mut turns := 0
+	mut end := vcsr_after.len // of this turn
 	for i := 0; i < vcsr_after.len; i++ {
+		if i == end {
+			end = vcsr_after.len
+			turns++
+			if turns == max_turns {
+				eprintln('vcsr: what is done once a component is on the page brought another one ${max_turns} times, and stops here (does a page visit one that visits it back?)')
+				break
+			}
+		}
 		a := vcsr_after[i]
 		a.run(a.ctx)
 	}

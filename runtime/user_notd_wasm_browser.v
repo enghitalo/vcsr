@@ -23,15 +23,15 @@ __global (
 // click clicks the first element that matches `sel`, with the keys `held` down: `ctrl`,
 // `shift`, `alt` or `meta`. A button that is disabled gets no click.
 pub fn (v View) click(sel string, held ...string) {
-	settle()
+	settle(true)
 	click(v.find(sel), held)
-	settle()
+	settle(false)
 }
 
 // input types `value` into the first element that matches `sel` in place of what it
 // holds, or chooses the option of a <select> that has that value.
 pub fn (v View) input(sel string, value string) {
-	settle()
+	settle(true)
 	mut n := v.usable(sel)
 	kind := n.kind()
 	if n.is_box() {
@@ -57,7 +57,7 @@ pub fn (v View) input(sel string, value string) {
 	}
 	focus(n)
 	n.type_text(text)
-	settle()
+	settle(false)
 }
 
 // check turns the checkbox or the radio button that matches `sel` on, if it is off.
@@ -73,7 +73,7 @@ pub fn (v View) uncheck(sel string) {
 // press presses a key while the first element that matches `sel` has the focus: `a`,
 // `Enter`, `Space` or, with others held, `ctrl+shift+k`.
 pub fn (v View) press(sel string, key string) {
-	settle()
+	settle(true)
 	focus(v.usable(sel))
 	last := if key.ends_with('+') { '+' } else { key.all_after_last('+') }
 	main := if last == 'Space' { ' ' } else { last }
@@ -96,12 +96,14 @@ pub fn (v View) press(sel string, key string) {
 	for held.len > 0 {
 		press_key('keyup', held_key(held.pop()), held)
 	}
-	settle()
+	settle(false)
 }
 
-// settle is what happens between two things a user does: a box shows what its bindings gave
-// it during the click that turned it, and a field that was disabled loses the focus.
-fn settle() {
+// settle is what happens between two things a user does: the browser goes back, if the page
+// asked for that, a box shows what its bindings gave it during the click that turned it, and a
+// field that was disabled loses the focus. Another thing starts then, or not.
+fn settle(starts bool) {
+	router.busy(false)
 	for n in vcsr_late {
 		mut box := unsafe { n }
 		if on := box.field.flag {
@@ -113,6 +115,7 @@ fn settle() {
 	if vcsr_focused != unsafe { nil } && vcsr_focused.is_disabled() {
 		blur()
 	}
+	router.busy(starts)
 }
 
 // usable is the first element that matches `sel`, which must not be disabled.
@@ -282,7 +285,8 @@ fn run_click(target &Node, held []string) {
 		}
 		return
 	}
-	if path.len == 0 || n == unsafe { nil } || voidptr(n.top()) != voidptr(page)
+	// (a link leads where it does also if its click took it off the page)
+	if path.len == 0 || n == unsafe { nil } || (voidptr(n.top()) != voidptr(page) && n.tag != 'a')
 		|| (n.is_disabled() && !is_box) {
 		return
 	}
@@ -317,10 +321,13 @@ fn run_click(target &Node, held []string) {
 // somewhere else, or gives a file.
 fn follow_link(link &Node) {
 	url := link.attrs['href'] or { return }
-	target := link.attrs['target'] or { '' }
-	if target == '' && 'download' !in link.attrs {
+	target := (link.attrs['target'] or { '' }).to_lower()
+	if 'download' in link.attrs || target !in ['', '_self', '_parent', '_top'] {
+		return
+	}
+	if target == '' || url.starts_with('#') {
 		router.follow(url)
-	} else if target == '_self' {
+	} else {
 		router.leave(url)
 	}
 }

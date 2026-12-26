@@ -57,3 +57,27 @@ fn test_what_is_no_page_of_the_app_is_left_to_the_browser() {
 	assert router.path() == at
 	dom.dispose()
 }
+
+fn test_the_app_knows_its_pages_before_there_is_a_place_for_them() {
+	router.open('/shut')
+	mut page := Shell{}
+	mut dom := page.view()
+	runtime.mount_view(dom, '#app')
+	assert dom.count('main') == 0
+	dom.click('.i7')
+	assert router.path() == '/items/7' && router.left_for() == '' && dom.count('main') == 0
+	dom.click('.b-enter')
+	assert router.left_for() == '' && dom.text('h1') == 'item 3'
+	dom.dispose()
+}
+
+fn test_two_pages_that_send_the_user_to_each_other_do_not_go_on_for_ever() {
+	router.open('/ping')
+	mut page := Shell{}
+	mut dom := page.view()
+	runtime.mount_view(dom, '#app')
+	assert dom.text('h1') == 'bounce'
+	dom.click('.i7')
+	assert dom.text('h1') == 'item 7'
+	dom.dispose()
+}

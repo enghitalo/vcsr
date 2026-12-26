@@ -40,17 +40,22 @@ function lines(say) {
 // on a page that is loaded again. It can't when that is in the app, which comes later. Asked
 // before the app is on the page, this gives what is left to do once it is.
 function placeToFind() {
-  const key = 'vcsr-scroll';
+  const at = location.href, key = (url) => `vcsr-scroll ${url}`;
   const kept = (use) => { try { return use(sessionStorage); } catch { return null; } };   // a page may have none
-  const [x, y, url] = kept((s) => s.getItem(key))?.split(' ') ?? [];
-  addEventListener('pagehide', () => kept((s) => s.setItem(key, `${scrollX} ${scrollY} ${location.href}`)));
-  if (url === location.href && performance.getEntriesByType('navigation')[0]?.type !== 'navigate') {
-    const isShort = document.documentElement.scrollHeight - innerHeight < y;
-    return () => { if (isShort) scrollTo({ left: x, top: y, behavior: 'instant' }); };
+  const left = kept((s) => s.getItem(key(at)));
+  addEventListener('pagehide', () => kept((s) => s.setItem(key(location.href), `${scrollX} ${scrollY}`)));
+  let find = () => location.replace(at), isThere = !location.hash || document.querySelector(':target');
+  if (left && performance.getEntriesByType('navigation')[0]?.type !== 'navigate') {
+    const [x, y] = left.split(' ');
+    find = () => scrollTo({ left: x, top: y, behavior: 'instant' });
+    isThere = document.documentElement.scrollHeight - innerHeight >= y;
   }
-  const isThere = !location.hash || document.querySelector(':target');
-  return () => { if (!isThere) location.replace(location.href); };
+  // (the app may have sent the user on to another page)
+  return () => { if (!isThere && location.href === at) find(); };
 }
+
+// urlOf is what a text says as an address, on a page that has the address `base`, or null.
+const urlOf = (text, base) => { try { return new URL(text, base); } catch { return null; } };
 
 // The boolean attributes that only say how an element starts: what it is now is a
 // property.
@@ -189,27 +194,41 @@ export async function boot(wasmUrl = './core.wasm') {
     return true;
   };
 
-  // The pages of an app with routes (router/page.v): `hasPage(path)` says if it has one for
-  // a path of this site, `moved()` tells it that the address is another.
-  let hasPage = () => 0, moved;
-  const isOurs = (to) => to.origin === location.origin && hasPage(...send(to.pathname));
+  // The address, for an app that asks for it (router/page.v). `moved()` tells the app that it is
+  // another, and `hasPage(path)` says if one of its routes has the path. The app is at `here`.
+  // The browser may hear of that later: it takes some 200 addresses in ten seconds and leaves
+  // the rest (Safari throws), and an app can have one for each step of a slider.
+  let moved, hasPage, here = new URL(location.href), isNew = false, again;
+  const isSame = (a, b) => a.pathname + a.search === b.pathname + b.search;
+  const tell = () => {
+    clearTimeout(again);
+    try { history[isNew ? 'pushState' : 'replaceState'](null, '', here); } catch { /* told again */ }
+    if (isSame(here, location)) isNew = false;
+    else again = setTimeout(tell, 500);
+  };
   const go = (to, replace) => {
-    const isNew = !replace && to.href !== location.href;
-    history[isNew ? 'pushState' : 'replaceState'](null, '', to);
+    if (!replace && to.href !== here.href) isNew = true;
+    here = to;
+    tell();
     moved();
-    // a page starts at its top, or at the place that the address names, once it is there
-    if (to.hash) queueMicrotask(() => location.replace(to));
+    // a page starts at its top, or at the place that the address names, once it is there; and
+    // by then it may have sent the user on to another
+    if (to.hash) queueMicrotask(() => { if (location.href === to.href) location.replace(to); });
     else if (!replace) scrollTo({ top: 0, behavior: 'instant' });
   };
+  const isOurs = (to) => to.href.startsWith(`${location.origin}/`)
+    && (to.pathname === here.pathname || hasPage(...send(to.pathname)));
   // a click on a link to one of the pages shows it, unless the link asks for something else
   const follow = (e) => {
-    const link = e.target.closest?.('a[href]');
-    if (!link || link.target || link.hasAttribute('download') || !isOurs(link) || e.defaultPrevented
-      || e.button || e.ctrlKey || e.shiftKey || e.altKey || e.metaKey) return;
+    if (e.defaultPrevented || e.button || e.ctrlKey || e.shiftKey || e.altKey || e.metaKey) return;
+    // what was clicked may have left the link by now
+    const link = e.composedPath().find((n) => n.matches?.('a[href]'));
+    if (!link || link.getAttribute('target') || link.hasAttribute('download')) return;
+    const to = urlOf(link.getAttribute('href'), document.baseURI);
     // the browser goes to a place in the same page by itself
-    if (link.hash && link.pathname + link.search === location.pathname + location.search) return;
+    if (!to || !isOurs(to) || (to.hash && isSame(to, location))) return;
     e.preventDefault();
-    go(new URL(link.href), false);
+    go(to, false);
   };
 
   const env = {
@@ -302,7 +321,7 @@ export async function boot(wasmUrl = './core.wasm') {
         if (mods.includes('stop')) e.stopPropagation();
         during(e, () => dispatch(id, gen));
         // it will not get to where the links are followed
-        if (mods.includes('stop') && name === 'click') follow(e);
+        if (hasPage && mods.includes('stop') && name === 'click') follow(e);
       };
       n.addEventListener(name, listener);
     },
@@ -349,13 +368,14 @@ export async function boot(wasmUrl = './core.wasm') {
     },
     // the address (router/)
     host_address(p, cap) {
-      const b = te.encode(location.pathname + location.search);
+      const b = te.encode(here.pathname + here.search);
       if (b.length <= cap) new Uint8Array(mem().buffer).set(b, p);
       return b.length;
     },
     host_visit(p, l, replace) {
-      const to = new URL(rd(p, l), document.baseURI);
-      if (isOurs(to)) go(to, replace !== 0);
+      const url = rd(p, l), to = urlOf(url, here);
+      if (!to || to.protocol === 'javascript:') console.error(`vcsr: "${url}" is no address to visit`);
+      else if (isOurs(to)) go(to, replace !== 0);
       else location[replace ? 'replace' : 'assign'](to);
     },
     host_back() { history.back(); },
@@ -363,7 +383,12 @@ export async function boot(wasmUrl = './core.wasm') {
       const t = exp.__indirect_function_table;
       hasPage = t.get(has); moved = t.get(mv);
       document.addEventListener('click', follow);
-      addEventListener('popstate', () => moved());
+      addEventListener('popstate', () => {
+        clearTimeout(again);
+        isNew = false;
+        here = new URL(location.href);
+        moved();
+      });
     },
   };
 

@@ -18,6 +18,7 @@ import regex
 import strings
 import time
 import vcsr { Signal, signal }
+import vcsr.router
 
 #flag -I @DIR
 #flag -DSCALE=3
@@ -135,6 +136,15 @@ fn (l &Library) more(x int) bool {
 
 fn (l &Library) c() string {
 	return '${C.scaled(14)} ${l.more(41)} ${l.more(max_int)}'
+}
+
+// find keeps what is typed in the address: an app with no routes has one too.
+fn (l &Library) find(text string) {
+	router.visit('?q=${router.encode(text)}', replace: true)
+}
+
+fn (l &Library) found() string {
+	return router.query('q')
 }
 
 fn (mut l Library) tell() {

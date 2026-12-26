@@ -32,33 +32,54 @@ pub fn check(routes []Route) ! {
 		if r.path.contains_any('?#') {
 			return error('the route ${r.path} is a path: what comes after ? is for router.query()')
 		}
-		all := parts(r.path)
+		written := parts(r.path)
+		all := read(r.path)
 		for k, part in all {
-			if part == '' {
+			if part == Part{} {
 				return error('the route ${r.path} has nothing between two /')
 			}
-			if part.contains('*') && (part != '*' || k < all.len - 1) {
+			if part.kind == .text && part.text in ['.', '..'] {
+				return error('the route ${r.path}: the browser takes a `${part.text}` out of an address')
+			}
+			if written[k].contains('*') && (part.kind != .rest || k < all.len - 1) {
 				return error('the route ${r.path}: * stands alone, at the end')
 			}
-			if part == ':' || part in all[..k].filter(is_param(it)) {
+			if part.kind == .param && (part.text == '' || part in all[..k]) {
 				return error('the route ${r.path}: each parameter has a name of its own')
 			}
 		}
 		for before in routes[..i] {
-			if covers(parts(before.path), all) {
+			if covers(read(before.path), all) {
 				return error('the route ${r.path} never has its turn: ${before.path} is before it, and takes the same addresses')
 			}
 		}
 	}
 }
 
-// params are the names of the parameters of a route: `id`, in `/recipes/:id`.
-pub fn params(path string) []string {
-	return parts(path).filter(is_param(it)).map(it[1..])
+// Part is a piece of a route, between two slashes.
+struct Part {
+	kind PartKind
+	text string // what an address has there, or the name of the parameter
 }
 
-fn is_param(part string) bool {
-	return part.len > 0 && part[0] == `:`
+enum PartKind {
+	text
+	param // `:id`, for whatever the address has there
+	rest  // `*`, for all that is left
+}
+
+// read gives the parts of a route. A text in it can be written as in an address: `/caf%C3%A9`.
+fn read(path string) []Part {
+	return parts(path).map(match true {
+		it == '*' { Part{ kind: .rest } }
+		it.starts_with(':') { Part{ kind: .param, text: it[1..] } }
+		else { Part{ text: decode(it) } }
+	})
+}
+
+// params are the names of the parameters of a route: `id`, in `/recipes/:id`.
+pub fn params(path string) []string {
+	return read(path).filter(it.kind == .param).map(it.text)
 }
 
 // parts are the pieces of a path between its slashes. One more slash at the end says nothing.
@@ -67,13 +88,13 @@ fn parts(path string) []string {
 	return if inside == '' { [] } else { inside.split('/') }
 }
 
-// takes reports whether a route has the address, both by their parts.
-fn takes(route []string, address []string) bool {
+// takes reports whether a route has the address, given as the texts between its slashes.
+fn takes(route []Part, address []string) bool {
 	for i, part in route {
-		if part == '*' {
+		if part.kind == .rest {
 			return true
 		}
-		if i >= address.len || !(part == address[i] || (is_param(part) && address[i] != '')) {
+		if i >= address.len || address[i] == '' || (part.kind == .text && part.text != address[i]) {
 			return false
 		}
 	}
@@ -81,18 +102,27 @@ fn takes(route []string, address []string) bool {
 }
 
 // covers reports whether the route `a` has every address that `b` would have.
-fn covers(a []string, b []string) bool {
-	rest := a.index('*')
-	return takes(a, b) && ('*' !in b || (rest >= 0 && rest <= b.index('*')))
+fn covers(a []Part, b []Part) bool {
+	for i, part in a {
+		if part.kind == .rest {
+			return true
+		}
+		if i >= b.len || b[i].kind == .rest || (part.kind == .text && part != b[i]) {
+			return false
+		}
+	}
+	return a.len == b.len
 }
 
 // encode writes a text as an address can have it, in its path or in its query:
 //
 //	router.visit('?q=${router.encode(text)}')
+//
+// A dot too, though an address can have one: a server takes `/recipes/v1.2` for a file.
 pub fn encode(text string) string {
 	mut out := []u8{cap: text.len}
 	for c in text.bytes() {
-		if c.is_alnum() || c in [`-`, `.`, `_`, `~`] {
+		if c.is_alnum() || c in [`-`, `_`, `~`] {
 			out << c
 		} else {
 			out << '%${c:02X}'.bytes()

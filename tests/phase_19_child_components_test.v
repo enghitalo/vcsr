@@ -781,6 +781,29 @@ fn test_what_waits_for_the_effects_runs_when_all_have_run() {
 	assert l.take() == 'effect 1 second 1 after 1 effect 2 second 2 after 2 effect 3 second 3 after 3'
 }
 
+fn count_after(ctx voidptr) {
+	mut l := unsafe { &Log(ctx) }
+	l.n.set(l.n.peek() + 1)
+}
+
+fn count_for_ever(ctx voidptr) {
+	count_after(ctx)
+	vcsr.after_flush(count_for_ever, ctx)
+}
+
+fn test_what_brings_more_of_the_same_each_time_stops() {
+	mut l := &Log{}
+	l.n.set(0)
+	vcsr.after_flush(count_for_ever, voidptr(l))
+	assert l.n.get() == 1000
+	vcsr.change_begin()
+	for _ in 0 .. 5000 { // a long list is no such thing: they all come at once
+		vcsr.after_flush(count_after, voidptr(l))
+	}
+	vcsr.change_end()
+	assert l.n.get() == 6000
+}
+
 // what is written in a change of several steps is there at once, and its effects run when
 // the change is over
 fn test_effects_wait_for_the_end_of_a_change() {

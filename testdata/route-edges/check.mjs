@@ -5,7 +5,7 @@
 // addresses that the app has no page for.
 import { at, checkSteps } from '../../tools/browser-smoke/steps.mjs';
 
-export default async (page, { ok, stats }) => {
+export default async (page, { ok, stats, errors }) => {
   const where = () => page.evaluate(() => location.pathname + location.search + location.hash);
   const title = () => page.textContent(at('main h1'));
   const loaded = () => page.waitForFunction(() => document.documentElement.dataset.vcsr === 'mounted');
@@ -18,9 +18,11 @@ export default async (page, { ok, stats }) => {
   const atPlace = async () => await where() === '/docs/long#place' && await page.$eval('#place',
     (e) => e.matches(':target') && Math.round(e.getBoundingClientRect().top) === 0);
 
-  await page.evaluate(() => { window.same = true; });
+  await page.evaluate(() => { window.same = document.title; });
   await checkSteps(page, import.meta.url, ok);
-  ok(await page.evaluate(() => window.same), 'and the browser never loaded the page again');
+  ok(await page.evaluate(() => window.same === document.title), 'and the browser never loaded the page again, nor ran a script that it was led to');
+  const nowhere = errors.splice(0);
+  ok(nowhere.length === 6 && nowhere.every((e) => e.endsWith('is no address to visit')), `the console says which addresses were none (${nowhere.length})`);
 
   // a page starts at its top, and the way back at the place where it was left
   await page.click(at('.docs'));
@@ -71,9 +73,28 @@ export default async (page, { ok, stats }) => {
   await page.goBack();
   await loaded();
   ok(await where() === '/docs/long' && await y() !== 300, 'nor where they left another one');
+  await scroll(500);
+  await Promise.all([page.waitForEvent('load'), page.$eval(at('.b-leave'), (b) => b.click())]);
+  await loaded();
+  await page.goBack();
+  await loaded();
+  ok(await where() === '/docs/long' && await y() === 500, 'the way back to it, from what the app has no page for, leads to where they left it');
   await page.goto(`${base}/items/41?q=x`);
   await loaded();
   ok(await title() === 'item 41' && (await page.textContent(at('.at'))).startsWith('/items/41 q=x'), 'an address opens its page');
+  let loads = 0;
+  page.on('load', () => { loads++; });
+  await page.goto(`${base}/moved#there`);
+  await loaded();
+  await page.waitForTimeout(100);
+  ok(await where() === '/items/1' && loads === 1, 'one that sends the user on is loaded once');
+  await page.goto(`${base}/shut`);
+  await loaded();
+  await page.evaluate(() => { window.same = true; });
+  await page.click(at('.i7'));
+  ok(await where() === '/items/7' && await page.$(at('main')) === null, 'the app knows its pages before there is a place for them');
+  await page.click(at('.b-enter'));
+  ok(await title() === 'item 3' && await page.evaluate(() => window.same), 'and has it when one is visited, which no load takes away');
   const long = 'x'.repeat(700);
   await page.goto(`${base}/items/${long}`);
   await loaded();
@@ -140,6 +161,21 @@ export default async (page, { ok, stats }) => {
     ok(await where() === '/nothing/here' && !(await page.evaluate(() => window.same)) && added === more
       && (await page.innerHTML(at('main > div'))) === '<!---->', `an address with no page is loaded, and shows none (${added} more in the history)`);
   }
+
+  // two pages that send the user to each other: the browser takes some 200 addresses in ten
+  // seconds, and this is more
+  await page.goto(`${base}/ping`);
+  await loaded();
+  const [loop] = errors.splice(0);
+  ok(await title() === 'bounce' && /brought another one 1000 times, and stops here/.test(loop), 'two pages that send the user to each other do so a thousand times, and the console says it');
+  await page.click(at('.i7'));
+  await page.click(at('.i8'));
+  ok(await title() === 'item 8', 'the app goes on');
+  await page.waitForFunction(() => location.pathname === '/items/8/', null, { timeout: 15000 });
+  await history('back');
+  // (it may have heard of the first link too)
+  ok(['bounce', 'item 7'].includes(await title()), 'and so does the browser, as soon as it takes an address again');
+  errors.splice(0);
 
   // nothing is left behind
   await page.click(at('.home'));

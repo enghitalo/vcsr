@@ -34,9 +34,9 @@ pub fn (v View) count(sel string) int {
 // bubbles to the handlers of its ancestors. It returns false if one of them prevented
 // what the browser does by itself. For what a user does, see user_notd_wasm_browser.v.
 pub fn (v View) dispatch(sel string, event string) bool {
-	settle()
+	settle(true)
 	allowed := fire(v.find(sel), name: event)
-	settle()
+	settle(false)
 	return allowed
 }
 
@@ -49,9 +49,9 @@ pub fn (v View) is_on(sel string) bool {
 // focus moves the focus to the first element that matches `sel`. The node that
 // had it is blurred, and so is this one if it is later taken off the page.
 pub fn (v View) focus(sel string) {
-	settle()
+	settle(true)
 	focus(v.find(sel))
-	settle()
+	settle(false)
 }
 
 // value_of is the form value of the first element that matches `sel`.

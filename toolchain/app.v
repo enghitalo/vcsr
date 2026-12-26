@@ -22,20 +22,18 @@ pub fn app(dir string) !App {
 			name: folder
 		}
 	}
-	text := os.read_file(path)!
-	root := json2.decode[json2.Any](text) or { return error('${path}: ${err.msg()}') }.as_map()
+	return read_app(os.read_file(path)!, folder) or { error('${path}: ${err.msg()}') }
+}
+
+fn read_app(text string, folder string) !App {
+	root := json2.decode[json2.Any](text)!.as_map()
 	mut routes := []Route{}
-	if rs := root['routes'] {
-		for r in rs.as_array() {
-			m := r.as_map()
-			routes << Route{
-				path:      (m['path'] or { json2.Any('') }).str()
-				component: (m['component'] or { json2.Any('') }).str()
-				lazy:      (m['lazy'] or { json2.Any(false) }).bool()
-			}
+	if said := root['routes'] {
+		routes = read_routes(said) or {
+			return error('"routes" is a list of an address and the component that is its page, each like {"path": "/", "component": "Home"}')
 		}
+		router.check(routes)!
 	}
-	router.check(routes) or { return error('${path}: ${err.msg()}') }
 	mut styles := map[string]string{}
 	if st := root['styles'] {
 		for k, v in st.as_map() {
@@ -47,4 +45,29 @@ pub fn app(dir string) !App {
 		routes: routes
 		styles: styles
 	}
+}
+
+// read_routes is none if what app.json says is not in the form that it takes.
+fn read_routes(said json2.Any) ?[]Route {
+	mut routes := []Route{}
+	if said !is []json2.Any {
+		return none
+	}
+	for one in said.as_array() {
+		if one !is map[string]json2.Any {
+			return none
+		}
+		m := one.as_map()
+		path := m['path'] or { return none }
+		name := m['component'] or { return none }
+		if path !is string || name !is string {
+			return none
+		}
+		routes << Route{
+			path:      path.str()
+			component: name.str()
+			lazy:      (m['lazy'] or { json2.Any(false) }).bool()
+		}
+	}
+	return routes
 }

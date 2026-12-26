@@ -105,7 +105,7 @@ fn analyze(src string, asked string) !Folder {
 	}
 	// a page for / alone is the one to start with, unless there is something around it
 	if routes.len > 1 || routes.any(it.path != '/')
-		|| comps.values().any(component.routes_name in it.children) {
+		|| (routes.len == 1 && comps.values().any(component.routes_name in it.children)) {
 		if made := component.routes(routes, pages) {
 			comps[component.routes_name] = made
 		} else {

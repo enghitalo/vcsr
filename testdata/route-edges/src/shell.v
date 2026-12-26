@@ -7,7 +7,11 @@ import vcsr.router
 @[vcsr.Component]
 struct Shell {
 mut:
-	kept &Signal[int] = signal(0)
+	kept     &Signal[int]    = signal(0)
+	is_open  &Signal[bool]   = signal(router.path() != '/shut') // else there is no place for the pages
+	has_link &Signal[bool]   = signal(true)
+	has_text &Signal[bool]   = signal(true)
+	url      &Signal[string] = signal('')
 }
 
 // address is all that the page knows of its address.
@@ -39,6 +43,23 @@ fn (mut s Shell) replace() {
 
 fn (mut s Shell) back() {
 	router.back()
+}
+
+// go visits what the user typed.
+fn (mut s Shell) go() {
+	router.visit(s.url.get())
+}
+
+// enter visits a page before there is a place for it.
+fn (mut s Shell) enter() {
+	router.visit('/items/3')
+	s.is_open.set(true)
+}
+
+// back_and_on goes back after all, as the browser does it when this is over.
+fn (mut s Shell) back_and_on() {
+	router.back()
+	router.visit('/items/9')
 }
 
 // leave goes to where the app has no page.

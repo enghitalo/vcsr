@@ -16,6 +16,16 @@ export default async (page, { ok, errors }) => {
     .map((b) => b.toString(16).padStart(2, '0')).join(''));
   ok(lines.some((line) => line.startsWith(hash)), 'and the hash is the one the browser gives');
 
+  // the address, of an app with no routes
+  await page.evaluate(() => { window.same = true; });
+  await page.click('#app .find');
+  await page.keyboard.type('a & b');
+  const find = () => page.evaluate(() => `${document.activeElement.value} ${location.search}`);
+  ok(await find() === 'a & b ?q=a%20%26%20b', `what is typed is in the address: ${await find()}`);
+  await page.click('#app .other');
+  await page.goBack();
+  ok(await page.inputValue('#app .find') === 'a & b' && await page.evaluate(() => window.same), 'a link to the page with another query, and the way back, load nothing');
+
   // the time: when the page started, now, and how long it is between them, even if somebody
   // puts the clock of the machine an hour ahead meanwhile
   const hour = 3_600_000;

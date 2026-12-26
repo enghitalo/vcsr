@@ -12,6 +12,7 @@ module bundle
 import os
 import crypto.sha256
 import compress.gzip
+import x.json2
 import vcsr.router { Route }
 import vcsr.css
 import vcsr.toolchain
@@ -281,7 +282,7 @@ fn listed(out string) []string {
 
 fn write(folder string, name string, data []u8) ! {
 	path := os.join_path(folder, name)
-	os.write_file_array(path, data)!
+	os.write_file_array(path, data) or { return error('${path}: ${err.msg()}') }
 	// a disk that is full by the end of it is no error to V
 	if os.file_size(path) != data.len {
 		return error('${path}: the disk took ${os.file_size(path)} of its ${data.len} bytes')

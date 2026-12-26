@@ -89,11 +89,12 @@ struct Seen {
 mut:
 	paths   []string
 	queries []string
+	items   []string
 }
 
-fn test_what_reads_the_address_follows_it() {
-	router.pages(['/*'])
-	router.visit('/a?q=1')
+fn test_what_reads_a_part_of_the_address_follows_that_part() {
+	p := router.pages(['/items/:id', '/*'])
+	router.visit('/items/1?q=1')
 	mut seen := &Seen{}
 	vcsr.effect(fn [mut seen] () {
 		seen.paths << router.path()
@@ -101,17 +102,27 @@ fn test_what_reads_the_address_follows_it() {
 	vcsr.effect(fn [mut seen] () {
 		seen.queries << router.query('q')
 	})
-	router.visit('/a?q=1') // the same: nothing to do
+	vcsr.effect(fn [mut seen, p] () {
+		seen.items << '${p.shown()} ${p.param(0, 'id')}'
+	})
+	router.visit('/items/1?q=1') // the same: nothing to do
+	router.visit('/items/1/?q=2') // the same path
+	router.visit('/items/1?r&q=2')
 	router.visit('/b?q=2')
+	router.visit('/items/1') // where it was before
 	router.back()
-	assert seen.paths == ['/a', '/b', '/a'] && seen.queries == ['1', '2', '1']
+	router.visit('/items/2')
+	assert seen.paths == ['/items/1', '/b', '/items/1', '/b', '/items/2']
+	assert seen.queries == ['1', '2', '', '2', '']
+	assert seen.items == ['0 1', '1 1', '0 1', '1 1', '0 2']
 }
 
 fn test_an_address_can_have_any_text() {
-	assert router.encode('aZ09-._~') == 'aZ09-._~'
+	// with a dot, a server would take it for a file
+	assert router.encode('aZ09-._~') == 'aZ09-%2E_~'
 	assert router.encode('pão & 1/2+1=?#%\n') == 'p%C3%A3o%20%26%201%2F2%2B1%3D%3F%23%25%0A'
 	mut p := router.pages(['/', '/find/:what'])
-	for text in ['pão & 1/2+1=?#%', '...', '%41', ' '] {
+	for text in ['pão & 1/2+1=?#%', '...', 'v1.2', '%41', ' '] {
 		router.visit('/find/${router.encode(text)}?q=${router.encode(text)}&r')
 		assert p.shown() == 1 && p.param(1, 'what') == text && router.query('q') == text, text
 	}
@@ -141,8 +152,65 @@ fn test_an_address_can_be_relative_to_the_one_there_is() {
 	assert router.path() == '/a/d'
 }
 
+fn test_an_address_that_is_not_on_this_site_is_for_the_browser() {
+	router.pages(['/*'])
+	router.open('/a')
+	for url in ['https://example.org/a', 'HTTPS:example.org', '//example.org', '/\\example.org/a',
+		'https://ana@example.org:8080/a', 'http://[::1]:80/a', 'mailto:a@b.c', 'tel:+55', 'x-y.z+1:a'] {
+		router.visit(url)
+		assert router.left_for() == url && router.path() == '/a', url
+		router.open('/a')
+		router.follow(url)
+		assert router.left_for() == url && router.path() == '/a', url
+		router.open('/a')
+	}
+	for url in ['1:2', ':a', 'a/b:c', './a:b'] { // has a `:`, and is a path
+		router.visit(url)
+		assert router.left_for() == '' && router.path().contains(':'), url
+	}
+}
+
+fn test_a_text_that_is_no_address_leads_nowhere() {
+	router.pages(['/*'])
+	router.open('/a')
+	for url in ['//', 'https://', 'https://[', 'https://[::1', 'http://:80', '//a:b', 'https://a:99999/',
+		'javascript:alert(1)', ' JavaScript:alert(1)', 'java\nscript:alert(1)'] {
+		router.visit(url)
+		assert router.left_for() == '' && router.path() == '/a', url
+	}
+	router.follow('https://[') // a link does: to an empty page
+	assert router.left_for() == 'https://['
+}
+
+fn test_a_page_can_be_opened_at_an_address() {
+	router.pages(['/', '/a'])
+	router.visit('/a')
+	router.visit('/nope')
+	router.open('/a?q=1#there')
+	assert router.path() == '/a' && router.query('q') == '1' && router.left_for() == ''
+	router.back() // there is nothing before it
+	assert router.path() == '/a'
+}
+
+fn test_the_browser_goes_back_when_the_page_is_done() {
+	router.pages(['/*'])
+	router.open('/a')
+	router.visit('/b')
+	router.visit('/c')
+	router.busy(true)
+	router.back()
+	router.back()
+	router.visit('/d')
+	assert router.path() == '/d'
+	router.busy(false)
+	assert router.path() == '/a'
+	router.busy(false)
+	assert router.path() == '/a'
+}
+
 fn test_the_history_of_the_page() {
 	router.pages(['/', '/a', '/b', '/c'])
+	router.open('/')
 	router.visit('/a')
 	router.visit('/b')
 	router.visit('/b') // where it is already
@@ -188,6 +256,14 @@ fn test_a_route_that_can_not_work_is_an_error() {
 	for path in ['/a/:', '/:x/:x'] {
 		assert check_error(path) == 'the route ${path}: each parameter has a name of its own'
 	}
+	for path, part in {
+		'/a/../b': '..'
+		'/a/.':    '.'
+		'/%2e%2E': '..'
+	} {
+		assert check_error(path) == 'the route ${path}: the browser takes a `${part}` out of an address'
+	}
+	assert check_error('/%2A', '/%3Ax', '/a%2Fb/...') == '' // texts: `*`, `:x` and `a/b`
 	router.check([Route{ path: '/a' }]) or {
 		assert err.msg() == 'the route /a has no component'
 		return
@@ -205,6 +281,8 @@ fn test_a_route_that_never_has_its_turn_is_an_error() {
 		'/a/*':       '/a/:x/b'
 		'/a/:x/:y/*': '/a/b/c/d/*'
 		'/a/:x/b/:y': '/a/c/b/d'
+		'/café':      '/caf%C3%A9'
+		'/a%20b':     '/a b'
 	} {
 		assert check_error('/one/more', before, after) == 'the route ${after} ${never}: ${before} is before it, and takes the same addresses'
 	}
@@ -217,6 +295,8 @@ fn test_a_route_that_never_has_its_turn_is_an_error() {
 		'/:x/b':     '/a/:y'
 		'/a/b/c':    '/a/b'
 		'/a/:x/b/*': '/a/:x/*'
+		'/%2A':      '/a'
+		'/:y':       '/a%2Fb/c'
 	} {
 		assert check_error(before, after) == '', '${before} ${after}'
 	}
@@ -267,8 +347,8 @@ fn test_the_pages_are_a_component_that_vcsr_writes() {
 	})
 	assert root_of(src) == 'Routes'
 	made := os.read_file('${src}/routes.gen.v')!
-	assert made.contains("struct Routes {\nmut:\n\tpages &router.Pages = router.pages(['/', '/items/:id'])\n}")
-	assert made.contains("return r.pages.param(1, 'id')")
+	assert made.contains("const __routes = router.pages(['/', '/items/:id'])\n")
+	assert made.contains("return r.param(1, 'id')")
 	assert !toolchain.app(os.dir(src))!.routes[0].lazy
 	// with no routes any more, it goes
 	os.rm('${src}/../app.json')!
@@ -297,6 +377,9 @@ fn test_the_page_starts_with_what_is_around_the_routes() {
 	assert root_of(app('app', around, routes)) == 'App'
 	around['App'] = page
 	assert root_of(app('forgot', around, routes)) == 'App has no place for the pages of app.json: put <Routes /> where they go'
+	around.delete('App')
+	around['Other'] = '<Routes />'
+	assert root_of(app('two', around, routes)) == 'which component does the page start with? Here no other uses Other, Outer. Call it App'
 }
 
 fn test_one_page_needs_no_routes_but_can_have_something_around_it() {
@@ -345,6 +428,12 @@ fn test_what_a_route_gives_is_a_prop_of_its_page() {
 	assert said['number'] == said['plain']
 	assert said['required'] == 'src: the route /items/:id shows Item, and nothing gives it `name`, `n`'
 	assert said['given'] == ''
+	key := app('gives-key', {
+		'Home': 'key vcsr.Prop[string]|${page}'
+	}, {
+		'/p/:key': 'Home'
+	})
+	assert generate_error(key) == '${key}: the route /p/:key: in a template :key is for @for, so call the parameter something else'
 }
 
 fn test_routes_and_components_that_do_not_go_together() {
@@ -361,6 +450,13 @@ fn test_routes_and_components_that_do_not_go_together() {
 		'a': 'Home'
 	})
 	assert generate_error(bad).ends_with('/app.json: the route "a" does not start with /')
+	for said in ['{}', '"/"', '["/"]', 'null', '[{"path": "/"}]', '[{"component": "Home"}]',
+		'[{"path": 1, "component": "Home"}]', '[{"path": "/", "component": null}]'] {
+		os.write_file('${bad}/../app.json', '{"routes": ${said}}')!
+		assert generate_error(bad).ends_with('/app.json: "routes" is a list of an address and the component that is its page, each like {"path": "/", "component": "Home"}'), said
+	}
+	os.write_file('${bad}/../app.json', '{"routes": []}')!
+	assert generate_error(bad) == ''
 	taken := app('taken', {
 		'Home':   page
 		'Routes': page
@@ -379,7 +475,8 @@ fn test_routes_and_components_that_do_not_go_together() {
 	// one of the user with that name is fine while app.json has no routes
 	assert root_of(app('own', {
 		'Routes': page
-	}, {})) == 'Routes'
+		'App':    '<main><Routes /></main>'
+	}, {})) == 'App'
 	itself := app('itself', home, {
 		'/':  'Home'
 		'/a': 'Routes'
@@ -392,6 +489,14 @@ fn test_routes_and_components_that_do_not_go_together() {
 		'/a': 'Home'
 	})
 	assert generate_error(within).contains('<Home> holds <Routes> holds <Home>, and so on without end: a page of the routes cannot have <Routes /> in it')
+	told := app('told', {
+		'Home': page
+		'App':  '<Routes class="wide" />'
+	}, {
+		'/':  'Home'
+		'/a': 'Home'
+	})
+	assert generate_error(told).contains('<Routes> has no `class` (component App, line 1')
 }
 
 fn test_a_path_can_have_a_quote() {

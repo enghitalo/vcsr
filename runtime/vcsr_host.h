@@ -55,7 +55,7 @@ VCSR_IMPORT(host_remove)        void host_remove(int node);
 VCSR_IMPORT(host_free)     void host_free(int node);
 VCSR_IMPORT(host_free_all) void host_free_all(const int* nodes, int n);
 
-// the address, for an app with routes (see router/page.v): its path and its query, written
+// the address, for an app that asks for it (see router/page.v): its path and its query, written
 // to `buf` if they fit in `cap` bytes, returning the length; go to another one (in place of
 // the one there is, with `replace`), or back; and from now on ask `has_page(ptr, len)` about
 // the path of each link that is clicked, and tell `moved()` when the address is another

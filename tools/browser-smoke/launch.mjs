@@ -17,7 +17,9 @@ export function launchChrome() {
   const exe = chromePath();
   // a page that still scrolls (the space bar does it) would move what the next step clicks
   const still = '--disable-smooth-scrolling';
+  // the Chrome of a user leaves out the addresses that come too fast, and Playwright turns that off
+  const ignoreDefaultArgs = ['--disable-ipc-flooding-protection'];
   return chromium.launch(exe
-    ? { executablePath: exe, headless: true, args: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', still] }
-    : { headless: true, args: [still] });
+    ? { executablePath: exe, headless: true, ignoreDefaultArgs, args: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', still] }
+    : { headless: true, ignoreDefaultArgs, args: [still] });
 }

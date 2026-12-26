@@ -17,4 +17,5 @@
   <p class="now">{{ now }}</p>
   <p class="waited">{{ waited }}</p>
   <p class="file">{{ file }}</p>
+  <input class="find" :value="found" @input="find($event.value)"> <a class="other" href="?q=other#there">other</a>
 </main>

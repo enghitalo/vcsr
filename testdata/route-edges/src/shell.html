@@ -22,12 +22,22 @@
     <a class="held" href="/items/6" @mousedown.stop="keep">held</a>
     <span @click.prevent="keep"><a class="kept-above" href="/items/6" @click="keep">kept above</a></span>
     <a class="old" href="/old/one">old</a>
+    <a class="moved" href="/moved#there">moved</a>
+    <svg width="20" height="20"><a class="drawn" href="/items/2"><circle cx="10" cy="10" r="10" /></a></svg>
+    <a class="gone" href="/items/4" @if="has_link" @click="has_link.set(false)">gone</a>
+    <a class="changed" href="/items/5"><b @if="has_text" @click="has_text.set(false)">text</b><i @else>changed</i></a>
+    <a class="typed" :href="url">typed</a>
   </nav>
+  <input class="url" @bind="url">
+  <button class="b-go" @click="go">go</button>
+  <button class="b-shut" @click="is_open.set(false)">shut</button>
+  <button class="b-enter" @click="enter">enter</button>
+  <button class="b-back-and-on" @click="back_and_on">back and on</button>
   <button class="b-visit" @click="visit">visit</button>
   <button class="b-replace" @click="replace">replace</button>
   <button class="b-back" @click="back">back</button>
   <button class="b-leave" @click="leave(false)">leave</button>
   <button class="b-swap" @click="leave(true)">swap</button>
-  <main><Routes /></main>
+  <main @if="is_open"><Routes /></main>
   <p class="log">{{ said }}</p>
 </div>

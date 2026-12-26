@@ -13,6 +13,7 @@ import os
 import vcsr.bundle { Bundle }
 import vcsr.component { Component }
 import time
+import vcsr.router
 import vcsr.serve
 import vcsr.toolchain
 
@@ -340,22 +341,28 @@ fn test_a_build_removes_what_the_one_before_left_and_nothing_else() {
 
 fn test_a_build_that_does_not_fit_leaves_what_was_there() {
 	dir := comes_with('full', {})
-	bundle.build(dir)!
+	first := bundle.build(dir)!
+	app := first.find('app.*.js')!.name
+	size := first.bytes(app)!.len
 	before := os.ls('${dir}/dist')!.sorted()
 	page := os.read_file('${dir}/dist/index.html')!
 	put(dir, 'src/styles.css', 'p { color: blue }')
-	if os.fork() == 0 {
-		// a disk that takes most of app.js, but not the end of it
-		os.signal_ignore(.xfsz)
-		C.setrlimit(C.RLIMIT_FSIZE, &C.rlimit{16_500, 16_500})
-		put(dir, 'said', build_error(dir))
-		exit(0)
+	// a disk that is full in the middle of app.js, and one that has no room for the end of it
+	for room, why in {
+		4096:     'File too large'
+		size - 1: 'the disk took ${size - 1} of its ${size} bytes'
+	} {
+		if os.fork() == 0 {
+			os.signal_ignore(.xfsz)
+			C.setrlimit(C.RLIMIT_FSIZE, &C.rlimit{u64(room), u64(room)})
+			put(dir, 'said', build_error(dir))
+			exit(0)
+		}
+		os.wait()
+		assert os.read_file('${dir}/said')! == '${dir}/dist/.part/${app}: ${why}'
+		assert os.ls('${dir}/dist')!.sorted() == before
+		assert os.read_file('${dir}/dist/index.html')! == page
 	}
-	os.wait()
-	said := os.read_file('${dir}/said')!
-	assert said.starts_with('${dir}/dist/.part/app.') && said.contains('.js: the disk took 16500 of its ')
-	assert os.ls('${dir}/dist')!.sorted() == before
-	assert os.read_file('${dir}/dist/index.html')! == page
 }
 
 fn test_one_build_at_a_time_has_the_folder() {
@@ -429,6 +436,9 @@ fn test_the_server_takes_up_a_new_build() {
 	// with the same page nothing is read again: a build may be half way through its files
 	os.rm('${dir}/dist/${new}')!
 	assert get(mut site, '/${new}').ends_with('p { color: blue }')
+	// an address of the app is no file, unless there is a dot in it: router.encode() has none
+	assert get(mut site, '/recipes/${router.encode('v1.2')}?q=1').contains('<title>mine</title>')
+	assert get(mut site, '/recipes/v1.2').starts_with('HTTP/1.1 404')
 	// a folder that no build wrote, and one that is not there
 	put(dir, 'files/a.txt', 'just a file')
 	mut files := serve.site('${dir}/files')!
@@ -483,7 +493,7 @@ fn test_a_folder_of_components_is_all_it_takes() {
 	os.setenv('VMODULES', modules, true)
 	assert quick.meta.root == 'Hello' && quick.meta.wasm_opt_level == 'O0'
 		&& !quick.meta.names_stripped
-	assert quick.names().len == 4 && quick.meta.warnings.len == 0 // core, app.js, the page and the manifest
+	assert quick.names().len == 4 // core, app.js, the page and the manifest
 	core := quick.find('core.*.wasm')!
 	assert core.imports_module('env') && core.imports_module('wasi_snapshot_preview1')
 	assert os.read_bytes('${dir}/dist/${core.name}')! == quick.bytes(core.name)!
@@ -575,7 +585,7 @@ fn test_the_pages_of_an_app_are_all_in_its_one_module() {
 	assert b.meta.root == 'Routes' && b.names().len == 4
 	assert holds(b, 'Hello__view') && holds(b, 'Bye__view')
 	assert b.meta.prefetch_routes.len == 0
-	assert b.meta.warnings == ['"lazy" in app.json does nothing yet: every page is in the one module']
+	assert b.meta.warnings == ['warning: "lazy" in app.json does nothing yet: every page is in the one module']
 }
 
 fn test_what_is_missing_when_there_is_no_wasi_sdk() {

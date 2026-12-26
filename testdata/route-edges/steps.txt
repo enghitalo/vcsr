@@ -28,3 +28,51 @@ click .home
 history back
 history back
 click .i7
+input .name mine
+click .find
+click .i8
+click .moved
+history back
+click .drawn>circle
+click .gone
+click .changed>b
+click .changed
+click .b-shut
+click .i7
+click .b-enter
+click .b-back-and-on
+history forward
+input .url #there
+click .b-go
+click .typed
+history back
+input .url 
+click .b-go
+click .typed
+history back
+input .url ?q=1#there
+click .b-go
+input .url ?
+click .typed
+input .url  /items/6/?r=a?b 
+click .b-go
+click .typed
+input .url \items\5\..\6
+click .typed
+input .url /a/%2e%2E/items/%2E/8/.
+click .b-go
+input .url ./../../docs/../items/4
+click .typed
+input .url //
+click .b-go
+input .url https://[
+click .b-go
+input .url http://a:b/items/1
+click .b-go
+input .url https://a:99999
+click .b-go
+input .url javascript:document.title='run'
+click .b-go
+input .url  JavaScript:document.title='run'
+click .b-go
+click .home
