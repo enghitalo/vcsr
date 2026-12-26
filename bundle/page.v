@@ -1,6 +1,7 @@
 module bundle
 
 import os
+import vcsr.parser
 
 // default_page is the page of an app that has none of its own.
 const default_page = '<!doctype html>
@@ -27,33 +28,19 @@ fn page(dir string, title string, tags []string, mounts bool) !string {
 	} else {
 		default_page.replace('TITLE', escape(title))
 	}
-	markup := without_comments(html).to_lower()
-	mut at := markup.index('</head>') or {
+	found := parser.tags(html)
+	head := found.filter(it.name == '/head')[0] or {
 		return error('${path}: the tags that load the app go before </head>, and there is none')
 	}
-	if mounts && !['id="app"', "id='app'", 'id=app>', 'id=app '].any(markup.contains(it)) {
+	if mounts && !found.any(it.attr('id') == 'app') {
 		return error('${path}: the app goes in the element with id="app", and there is none')
 	}
+	mut at := head.pos
 	line := html[..at].last_index_u8(`\n`) + 1
 	if html[line..at].trim_space() == '' {
 		at = line // before the line, not in it
 	}
 	return html[..at] + tags.map('  ${it}\n').join('') + html[at..]
-}
-
-// without_comments is the page with its comments blanked out, byte for byte.
-fn without_comments(html string) string {
-	mut out := html.bytes()
-	mut i := 0
-	for {
-		from := html.index_after('<!--', i) or { break }
-		to := (html.index_after('-->', from + 4) or { html.len - 3 }) + 3
-		for k in from .. to {
-			out[k] = ` `
-		}
-		i = to
-	}
-	return out.bytestr()
 }
 
 fn escape(text string) string {

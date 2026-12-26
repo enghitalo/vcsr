@@ -56,14 +56,25 @@ An app is no more than its components. What vcsr finds out by itself can be said
 | pages for more addresses | none: `/` is all there is | `app.json`: a route for each, and `<Routes />` in the component around them (see [router](../../examples/router)) |
 | the page | one with a `<div id="app">` | `<app>/index.html`: vcsr adds the tags that load the app at the end of its `<head>` |
 | its title | the name of the folder | `app.json`: `{"name": "My app"}`, for the default page |
-| styles for the whole page | those in `src/styles.css`, if it is there | `app.json`: `"styles"` |
+| styles for the whole page | none, only those of the components | `src/styles.css` |
 
 The rest of the V in `src/`, in modules of its own too, is compiled with the components, and
-the page can call what it exports (`@[export: 'name']`).
+so is the C that it names (`#flag`, `#include`). A `fn main()` there does not run in the page:
+what comes first goes in the `on_mount()` of the component that it starts with.
 
 A build is quick unless it is a release: `--release` compiles for size, leaves out the names
-of functions and writes a `.gz` and a `.br` beside each file. (The `.br` needs `node`, as V
-has no brotli.) An app that has no components in `src/` brings its module in `build/`, as
+of functions and writes a `.gz` and a `.br` beside each file (the `.br` needs `node`). It is
+what `-prod` is to V: `$if prod` is true, `assert` is left out, the file of an `$embed_file` is
+in the module, and what V warns about is an error. A quick build only shows the warnings, and
+an `$embed_file` is an error in it, as V would look for the file when the page asks for it.
+
+A new build takes away what the one before wrote in `dist/`, and nothing else: a picture, or
+the icon of the page, can be copied there. The page looks for its files at the root of the
+site, so it can't be in a folder of it yet. Under a `Content-Security-Policy` it needs
+`'wasm-unsafe-eval'` in `script-src`, and `'unsafe-inline'` in `style-src` for the styles of
+the components.
+
+An app that has no components in `src/` brings its module in `build/`, as
 the two in [testdata](../../testdata) do.
 
 ### `serve` — see it
@@ -82,4 +93,5 @@ caching that a `dist/` is made for. It takes up a new build by itself.
 component and for whoever wants to read it. The file of a component that is gone goes too.
 
 `vcsr wasm <src>` compiles the module as `build` does, and stops there: a `core.wasm`, and a
-`vcsr_host.js` whose `boot('./core.wasm')` runs it on a page of your own.
+`vcsr_host.js` whose `boot('./core.wasm')` runs it on a page of your own, and gives it what
+the app exports for it to call (`@[export: 'name']`).

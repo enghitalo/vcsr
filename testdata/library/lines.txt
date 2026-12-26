@@ -6,3 +6,4 @@
 ['12', '345'] builté SÃO 3 3
 aae55e36fd61983b0822ab4d33ecf0718084d958cc4111bffd87d370d0a8a21b dmNzciDDqQ== a+b%26c%3D%C3%A9
 2024-02-29 Thu 1709163000
+42 true false

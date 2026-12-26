@@ -23,8 +23,10 @@ The link also passes `-Wl,--stack-first -Wl,-z,stack-size=1114112`: the stack is
 
 - **First**, because it grows down: running out of it is a trap (`memory access out of
   bounds`), and not data that changes on its own, as it is when the data comes before it.
-- **1 MiB, and those 64 KiB**, for components that hold themselves: a quick build takes 1.6 KB
-  of it for each level, a release 0.7 KB. (None of the examples takes more than 11 KB in all.)
+- **1 MiB, and those 64 KiB**, for components that hold themselves: a quick build takes 0.5 to
+  1.6 KB of it for each level, a release 0.2 to 0.7 KB. With those that take the least, Chrome's
+  own stack ends first, after 1,300 levels or so. (None of the examples takes more than 11 KB in
+  all.)
 - V's `vmemcpy`/`vmemmove`/`vmemset`/`vmemcmp` take any pointer `<= 0xFFFF` for null and
   silently do nothing. No data is there, and the stack only gets there in its last 64 KiB.
   With clang's own 64 KiB of stack, all of it was: every array literal, copied from the

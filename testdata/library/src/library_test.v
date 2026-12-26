@@ -8,7 +8,7 @@ fn test_the_library_says_here_what_it_says_in_the_browser() {
 	mut l := Library{}
 	dom := l.view()
 	lines := os.read_lines(os.join_path(@DIR, '..', 'lines.txt'))!
-	assert lines.len == 8
+	assert lines.len == 9
 	for i, line in lines {
 		assert dom.text('dd:nth-child(${2 * i + 2})') == line
 	}

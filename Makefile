@@ -48,7 +48,7 @@ update: ## fast-forward to origin, then rebuild + install
 test: build ## regenerate *.gen.v, then run the native test suite + every app's (on V v3 only)
 	@set -e; for app in $(APPS); do ./cmd/vcsr/vcsr gen $$app/src; done
 	@echo "$$($(V) version), fallback to 0.5.2 disabled (V_MACOS_V3_NO_FALLBACK=1)"
-	$(V) -enable-globals test tests/ $(addsuffix /src/,$(APPS)) 2>&1 | tee $(VTEST_LOG)
+	$(V) -enable-globals test tests/ cmd/ $(addsuffix /src/,$(APPS)) 2>&1 | tee $(VTEST_LOG)
 	@! grep -n 'retrying with' $(VTEST_LOG) || { echo 'make test: V fell back to its 0.5.2 compiler (#35)'; exit 1; }
 
 browser-deps: $(SMOKE)/node_modules ## install Playwright (drives the installed Chrome)

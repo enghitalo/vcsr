@@ -8,11 +8,26 @@
 //   v -enable-globals test tests/phase_20_build_from_source_test.v
 module main
 
+import enghitalo.vanilla.socket
 import os
 import vcsr.bundle { Bundle }
 import vcsr.component { Component }
+import time
 import vcsr.serve
 import vcsr.toolchain
+
+$if !windows {
+	#include <sys/file.h>
+	#include <sys/resource.h>
+}
+
+struct C.rlimit {
+	rlim_cur u64
+	rlim_max u64
+}
+
+fn C.flock(fd i32, operation i32) i32
+fn C.setrlimit(what i32, limit &C.rlimit) i32
 
 // what a test writes goes in a folder of its own, under one that goes away in the end
 const apps = os.join_path(os.temp_dir(), 'vcsr_phase_20_${os.getpid()}')
@@ -281,6 +296,10 @@ fn test_a_page_of_its_own_gets_the_tags_at_the_end_of_its_head() {
 	assert page(dir) == '${dir}/index.html: the tags that load the app go before </head>, and there is none'
 	put(dir, 'index.html', '<!-- </head>')
 	assert page(dir) == '${dir}/index.html: the tags that load the app go before </head>, and there is none'
+	// what a page says is no tag, and a letter can take other bytes as a small one
+	put(dir, 'index.html', '<title>İstanbul </head></title><script>say("</head>")</script></head ><p id = "app">')
+	assert page(dir).contains('</script>  <link rel="preload"')
+	assert page(dir).ends_with('></script>\n</head ><p id = "app">')
 }
 
 fn test_an_app_that_comes_with_its_module_can_bring_what_loads_it() {
@@ -305,16 +324,57 @@ fn test_a_build_removes_what_the_one_before_left_and_nothing_else() {
 		'src/styles.css': 'p { color: red }'
 	})
 	first := bundle.build(dir, release: true)!
-	for name in ['mine.txt', 'core.js', 'core.notes.md', 'photo.abcdef.png'] {
+	mine := ['mine.txt', 'core.js', 'core.facade.jpg', 'app.20241225.pdf', 'app.v1.abcdef.map.txt',
+		'route-66.202412.jpg']
+	for name in mine {
 		put(dir, 'dist/${name}', 'of the user')
 	}
-	put(dir, 'dist/route-old.abcdef.wasm', 'of a build before')
+	put(dir, 'dist/.part/core.wasm', 'of a build that was stopped')
 	put(dir, 'src/styles.css', 'p { color: blue }')
 	second := bundle.build(dir)!
 	mut expected := second.names()
-	expected << ['mine.txt', 'core.js', 'core.notes.md', 'photo.abcdef.png']
+	expected << mine
 	assert os.ls('${dir}/dist')!.sorted() == expected.sorted()
 	assert first.has(first.find('app.*.css')!.name + '.br') && !second.has(second.find('app.*.css')!.name + '.br')
+}
+
+fn test_a_build_that_does_not_fit_leaves_what_was_there() {
+	dir := comes_with('full', {})
+	bundle.build(dir)!
+	before := os.ls('${dir}/dist')!.sorted()
+	page := os.read_file('${dir}/dist/index.html')!
+	put(dir, 'src/styles.css', 'p { color: blue }')
+	if os.fork() == 0 {
+		// a disk that takes most of app.js, but not the end of it
+		os.signal_ignore(.xfsz)
+		C.setrlimit(C.RLIMIT_FSIZE, &C.rlimit{16_500, 16_500})
+		put(dir, 'said', build_error(dir))
+		exit(0)
+	}
+	os.wait()
+	said := os.read_file('${dir}/said')!
+	assert said.starts_with('${dir}/dist/.part/app.') && said.contains('.js: the disk took 16500 of its ')
+	assert os.ls('${dir}/dist')!.sorted() == before
+	assert os.read_file('${dir}/dist/index.html')! == page
+}
+
+fn test_one_build_at_a_time_has_the_folder() {
+	dir := comes_with('in-turns', {})
+	bundle.build(dir)!
+	if os.fork() == 0 {
+		folder := os.open('${dir}/dist')!
+		C.flock(folder.fd, C.LOCK_EX)
+		put(dir, 'taken', '')
+		time.sleep(300 * time.millisecond)
+		put(dir, 'given', '')
+		exit(0)
+	}
+	for !os.exists('${dir}/taken') {
+		time.sleep(time.millisecond)
+	}
+	bundle.build(dir)!
+	assert os.exists('${dir}/given')
+	os.wait()
 }
 
 fn test_a_release_with_no_node_has_no_br_and_says_so() {
@@ -323,7 +383,7 @@ fn test_a_release_with_no_node_has_no_br_and_says_so() {
 	os.setenv('PATH', dir, true)
 	b := bundle.build(dir, release: true)!
 	os.setenv('PATH', path, true)
-	assert b.meta.warnings.len == 1 && b.meta.warnings[0].starts_with('only .gz files, no .br, ')
+	assert b.meta.warnings.len == 1 && b.meta.warnings[0].starts_with('warning: only .gz files, no .br, ')
 	assert b.meta.wasm_opt_level == '' && !b.meta.names_stripped // the module is not of this build
 	assert b.has(b.find('core.*.wasm')!.name + '.gz') && !b.has(b.find('core.*.wasm')!.name + '.br')
 	assert os.exists('${dir}/dist/index.html')
@@ -377,6 +437,19 @@ fn test_the_server_takes_up_a_new_build() {
 	assert false, 'a site with no folder'
 }
 
+fn test_the_server_wants_a_port_of_its_own() {
+	dir := comes_with('port', {})
+	bundle.build(dir)!
+	// as another server of vanilla has it, which would share it
+	taken := socket.create_server_socket(0)!
+	port := socket.local_port(taken)
+	serve.run('${dir}/dist', port) or {
+		assert err.msg().starts_with('port ${port} is not free (')
+		assert err.msg().ends_with('): say another one with --port')
+		return
+	}
+}
+
 // --- what is compiled ----------------------------------------------------------
 
 // can_compile reports whether there is a wasi-sdk, and says so if there is none.
@@ -399,7 +472,9 @@ fn test_a_folder_of_components_is_all_it_takes() {
 	}
 	dir := app('whole', hello)
 	put(dir, 'src/store/store.v', "module store\n\n@[export: 'refresh']\npub fn refresh() {\n\tprintln('again')\n}\n")
-	put(dir, 'src/more.v', "module main\n\nimport store\n\n@[export: 'more']\nfn more() {\n\tstore.refresh()\n}\n\nfn never_called() {\n\tprintln('nobody asks for this')\n}\n")
+	put(dir, 'src/more.v', 'module main\n\nimport os\nimport store\n\n#flag -I @DIR/c\n#flag -DSCALE=2\n#flag @DIR/c/scaled.c\n#include "scaled.h"\n\nfn C.scaled(x int) int\n\n@[export: \'more\']\nfn more() int {\n\tstore.refresh()\n\treturn C.scaled(os.args.len)\n}\n\nfn never_called() {\n\tprintln(\'nobody asks for this\')\n}\n')
+	put(dir, 'src/c/scaled.h', 'int scaled(int x);\n')
+	put(dir, 'src/c/scaled.c', '#include "scaled.h"\nint scaled(int x) { return x * SCALE; }\n')
 	put(dir, 'src/native_notd_wasm_browser.v', "module main\n\n@[export: 'native']\nfn native() {}\n")
 	// V finds the module vcsr with the one that builds, not where the user has his modules
 	modules := os.getenv('VMODULES')
@@ -422,7 +497,7 @@ fn test_a_folder_of_components_is_all_it_takes() {
 	assert !holds(small, 'Hello__view')
 	name := small.find('core.*.wasm')!.name
 	assert small.bytes(name)!.len < quick.bytes(core.name)!.len
-	assert small.bytes(name)!.len < 51_000 // with -O2 it is 53 KB, and 49 KB with -Oz
+	assert small.bytes(name)!.len < 53_000 // with -Os it is 54 KB, and 51 KB with -Oz
 	assert small.bytes(name + '.gz')!.len < small.bytes(name)!.len
 	assert !os.exists('${dir}/dist/${core.name}')
 	// the page can call what the app exports, and what nothing uses is not there
@@ -431,7 +506,46 @@ fn test_a_folder_of_components_is_all_it_takes() {
 	}
 	assert holds(small, 'again') && !holds(small, 'nobody asks for this')
 	// nothing is left of the work
-	assert !os.exists(os.join_path(os.temp_dir(), 'vcsr_${os.getpid()}'))
+	assert !os.ls(os.temp_dir())!.any(it.starts_with('vcsr_${os.getpid()}'))
+}
+
+fn test_a_release_is_what_v_makes_for_production() {
+	if !can_compile(@FN) {
+		return
+	}
+	dir := app('production', hello)
+	put(dir, 'src/cities.txt', 'Recife, Olinda')
+	put(dir, 'src/more.v', "module main\n\nconst cities = \$embed_file('cities.txt')\n\n@[export: 'more']\nfn more() int {\n\t\$if prod {\n\t\tprintln('for everybody')\n\t} \$else {\n\t\tprintln('for who writes it')\n\t}\n\tassert cities.len > 0, 'a file with nothing'\n\treturn cities.to_bytes().len\n}\n")
+	made := bundle.build(dir, release: true)!
+	assert holds(made, 'Recife, Olinda') && holds(made, 'for everybody')
+	assert !holds(made, 'for who writes it') && !holds(made, 'a file with nothing')
+	// V would look for the file when the page asks for it
+	assert build_error(dir) == 'there is an `\$embed_file`, and V only puts the file in the module in a release: build it with --release'
+	put(dir, 'src/more.v', os.read_file('${dir}/src/more.v')!.replace("\$embed_file('cities.txt')", "'Recife, Olinda'").replace('cities.to_bytes().len',
+		'cities.len'))
+	quick := bundle.build(dir)!
+	assert holds(quick, 'for who writes it') && holds(quick, 'a file with nothing')
+	assert !holds(quick, 'for everybody') && quick.meta.warnings == []
+	// what V has to say of it is said, and is an error in a release, as V has it
+	put(dir, 'src/more.v', "module main\n\n@[export: 'more']\nfn more() int {\n\tunused := 1\n\treturn 2\n}\n")
+	warned := bundle.build(dir)!.meta.warnings
+	assert warned.len == 1 && warned[0].contains('more.v:5:2: warning: unused variable: `unused`')
+	assert !warned[0].contains('Generated')
+	bundle.build(dir, release: true) or {
+		assert err.msg().contains('more.v:5:2: error: unused variable: `unused`')
+		return
+	}
+	assert false, 'a release with a warning'
+}
+
+fn test_a_page_with_no_boot_is_an_error_of_the_build() {
+	if !can_compile(@FN) {
+		return
+	}
+	dir := app('no-boot', hello)
+	put(dir, 'src/start.v', "module main\n\n@[if never ?]\n@[export: 'boot']\nfn start() {}\n")
+	err := build_error(dir)
+	assert err.starts_with('clang failed:\n') && err.contains('boot')
 }
 
 fn test_two_builds_at_the_same_time() {

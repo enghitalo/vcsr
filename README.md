@@ -133,7 +133,8 @@ Every asset except `index.html` is content-hashed; `index.html` is tiny and
 unhashed, so deploys flip atomically by swapping it. vanilla's `static_assets`
 derives `Content-Type`/`Cache-Control`/encoding from the filenames + the
 `*.[hash].*` glob (immutable for hashed assets, `no-cache` for `index.html`) — it
-does not read `manifest.json`, which is vcsr's own record for the JS loader.
+does not read `manifest.json`, which is vcsr's own: a build takes away what the last one lists
+there, and `vcsr serve` wants a folder that has one.
 
 ## CLI
 
@@ -159,15 +160,20 @@ your own. See [cmd/vcsr/README.md](cmd/vcsr/README.md).
 
 ### What V can do there
 
-The language and most of its library work as they do anywhere: maps, interfaces, sum types,
-`json2`, `regex`, `math.big`, `crypto.sha256`… ([testdata/library](testdata/library) is a
-page of them, checked in Chrome). `time.now()` is the browser's clock, in UTC, `rand` starts
-from it, `crypto.rand` gets its bytes from the browser, and `println` writes to its console.
+The language and most of its library work there: maps, interfaces, sum types, `json2`,
+`regex`, `math.big`, `crypto.sha256`… ([testdata/library](testdata/library) is a page of
+them, checked in Chrome). `time.now()` is the browser's clock, in UTC, `rand` starts from it,
+`crypto.rand` gets its bytes from the browser, and `println` writes to its console.
+
+**An `int` has 32 bits there, and 64 in the native tests:** a test does not see one go past
+2,147,483,647, where it wraps around. What may get there, as a time in milliseconds or a sum
+in cents, is an `i64`.
 
 What a page does not give a program:
 
-- **Threads** (`spawn`, a channel that waits), waiting (`time.sleep` returns at once), files
-  and sockets. They compile, and are errors when the program gets there.
+- **Threads** (`spawn`, a channel that waits), waiting (`time.sleep` returns at once) and
+  files. They compile, and are errors when the program gets there.
+- **Sockets** (`net`, `net.http`) and **`recover()`**. They do not compile.
 - **The browser's own functions**, like `fetch` and `localStorage`: a component can't call
   them yet ([docs/WEB-API-SUPPORT.md](docs/WEB-API-SUPPORT.md)).
 - **A function that captures** (`fn [x] () { … }`, or a method as a value): with V 0.5.3 it is
@@ -291,7 +297,7 @@ program being built, so with the vcsr root as project root, the stdlib
 its effect stack in a global — natural for the single-threaded wasm guest it
 targets. Phases 01–11 don't need it; the whole suite runs fine with it on.
 
-The bundle phases need `node` (for brotli — V has no brotli) and the module that comes with
+The bundle phases need `node` (for brotli) and the module that comes with
 each app of `testdata/*/build/`, and phase 20 needs a wasi-sdk to compile one. A `dist/` is
 what vcsr writes, and is **not** committed.
 

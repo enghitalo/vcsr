@@ -2,6 +2,7 @@
 // and after a new build the new one, with no restart.
 module serve
 
+import net
 import os
 import sync
 import enghitalo.vanilla.core
@@ -66,6 +67,12 @@ fn (s &Site) read_page() string {
 
 // run serves the bundle in the folder `dist` until the program ends.
 pub fn run(dist string, port int) ! {
+	// vanilla would share the port with another server that does the same, as a `vcsr serve` of
+	// another app does, and each would get some of the requests
+	mut alone := net.listen_tcp(.ip, '0.0.0.0:${port}') or {
+		return error('port ${port} is not free (${err.msg()}): say another one with --port')
+	}
+	alone.close()!
 	mut s := site(dist)!
 	mut backend := server.IOBackend.epoll
 	$if darwin {
@@ -82,6 +89,6 @@ pub fn run(dist string, port int) ! {
 			return .done
 		}
 	)!
-	println('vcsr: serving ${dist} on http://localhost:${port}  (Ctrl-C to stop)')
+	println('vcsr: serving ${dist} on http://localhost:${port}, and to the network  (Ctrl-C to stop)')
 	srv.run()
 }

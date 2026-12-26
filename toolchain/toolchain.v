@@ -3,6 +3,7 @@
 module toolchain
 
 import os
+import time
 import vcsr.component
 
 // host_js is the browser side of the module (see runtime/vcsr_host.js): it goes with every
@@ -150,6 +151,7 @@ pub struct Module {
 pub:
 	wasm []u8
 	root string // the component that the page starts with, or '' if the app starts the page itself
+	said string // what V said of the program: its warnings
 }
 
 // compile_wasm compiles the program in the folder `src`: its components, and the V that is
@@ -159,27 +161,28 @@ pub fn compile_wasm(src string, opt Options) !Module {
 	routes := app(os.dir(os.abs_path(src)))!.routes
 	is_one_page := routes.len > 0 && !comps.any(it.name == component.routes_name)
 	root := entry(src, comps, if is_one_page { routes[0].component } else { '' })!
-	work := os.join_path(os.temp_dir(), 'vcsr_${os.getpid()}')
-	os.mkdir_all(work)!
+	// a folder for this time only: one that was stopped in the middle leaves its own there
+	work := os.join_path(os.temp_dir(), 'vcsr_${os.getpid()}_${time.sys_mono_now()}')
 	// where V finds the module `vcsr`: this one, wherever the app is and whatever the folder
 	// of this one is called
 	link := os.join_path(work, 'vcsr')
-	c_file := os.join_path(work, 'core.c')
-	wasm := os.join_path(work, 'core.wasm')
+	out := os.join_path(work, 'c-of-v') // which is no name for a module
+	wasm := os.join_path(out, 'core.wasm')
+	os.mkdir_all(out)!
 	defer {
-		// not a rmdir_all, for one that follows links would take away what this one leads to
-		for file in [link, c_file, wasm] {
-			os.rm(file) or {}
-		}
+		// not all at once: a rmdir_all that follows links would take away what this one leads to
+		os.rm(link) or {}
+		os.rmdir_all(out) or {}
 		os.rmdir(work) or {}
 	}
 	os.symlink(home, link)!
-	v_to_c(src, c_file, work)!
-	no_closures(os.read_lines(c_file)!)!
-	c_to_wasm(c_file, wasm, exports(src)!, opt.release)!
+	c, said := v_to_c(src, out, work, opt.release)!
+	check(os.read_lines(c[0])!)!
+	c_to_wasm(c, wasm, exports(src)!, opt.release)!
 	return Module{
 		wasm: os.read_bytes(wasm)!
 		root: root
+		said: said
 	}
 }
 

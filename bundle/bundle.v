@@ -2,7 +2,7 @@
 //
 // build() turns an app into a dist/ to serve: index.html, the module (core.wasm) and the
 // script that runs it (app.js), all but the page with a hash of what is in them in their
-// names, and in a release .gz and .br beside each. vanilla's http_server.static_assets
+// names, and in a release a .gz and a .br beside each. vanilla's http_server.static_assets
 // serves it as it is (phase 10).
 //
 // The module is compiled from the components in <app>/src (see toolchain). An app that has
@@ -15,6 +15,12 @@ import compress.gzip
 import vcsr.router { Route }
 import vcsr.css
 import vcsr.toolchain
+
+$if !windows {
+	#include <sys/file.h>
+}
+
+fn C.flock(fd i32, operation i32) i32
 
 // Meta records build-level decisions queried by tests/tooling.
 pub struct Meta {
@@ -106,6 +112,7 @@ struct Core {
 	bytes    []u8
 	compiled bool   // from the components in src/
 	root     string // the component that the page starts with, or '' if the app starts itself
+	said     string // what V said of them: its warnings
 }
 
 // build makes the bundle of the app in the folder `dir`: on disk, in <dir>/dist, and in memory.
@@ -151,31 +158,18 @@ pub fn build(dir string, opt BuildOpt) !Bundle {
 	tags << '<script type="module" src="/${js_name}"></script>'
 
 	html := page(dir, app.name, tags, core.root != '')!.bytes()
-	mut listed := ['index.html']
-	listed << files.keys()
-
-	// Nothing was written so far, so an error leaves dist/ as it was. Now a file is written if
-	// it changed, the page once all that it loads is there, and only then does what an earlier
-	// build left go: a server may be reading, and tests build the same app at the same time.
-	out := os.join_path(dir, 'dist')
-	os.mkdir_all(out)!
-	for name, data in files {
-		write(out, name, data)!
-	}
+	mut entries := ['index.html']
+	entries << files.keys()
+	files['manifest.json'] = build_manifest(entries.map(manifest_entry(it)), route_names).bytes()
+	files['index.html'] = html
 	mut warnings := []string{}
 	if core.compiled && app.routes.any(it.lazy) {
-		warnings << '"lazy" in app.json does nothing yet: every page is in the one module'
+		warnings << 'warning: "lazy" in app.json does nothing yet: every page is in the one module'
 	}
-	if opt.release {
-		for name, data in compress(out, files, mut warnings)! {
-			files[name] = data
-		}
+	if core.said != '' {
+		warnings << core.said
 	}
-	files['manifest.json'] = build_manifest(listed.map(manifest_entry(it)), route_names).bytes()
-	files['index.html'] = html
-	write(out, 'manifest.json', files['manifest.json'])!
-	write(out, 'index.html', html)!
-	prune_stale(out, files)
+	warnings << publish(os.join_path(dir, 'dist'), mut files, opt.release)!
 
 	return Bundle{
 		meta:    Meta{
@@ -215,6 +209,7 @@ fn core_of(dir string, app toolchain.App, release bool) !Core {
 		bytes:    made.wasm
 		compiled: true
 		root:     made.root
+		said:     made.said
 	}
 }
 
@@ -232,65 +227,90 @@ fn page_css(dir string, app toolchain.App) !string {
 	return if scoped.len > 0 { css.bundle(scoped).text } else { '' }
 }
 
-// prune_stale takes away what an earlier build left: files with the names this one gives, and
-// another hash. Nothing else that is in dist/ is vcsr's to remove.
-fn prune_stale(out string, keep map[string][]u8) {
-	for f in os.ls(out) or { return } {
-		parts := f.split('.')
-		if f !in keep && parts.len > 2 && (parts[0] in ['core', 'app']
-			|| parts[0].starts_with('route-')) && is_hashed(f) {
-			os.rm(os.join_path(out, f)) or {}
-		}
-	}
-}
-
 // --- files -------------------------------------------------------------------
 
-// write puts a file in the folder `out`, unless it is there already with the same in it. It
-// comes whole: whoever is reading has the old one or the new one.
-fn write(out string, name string, data []u8) ! {
-	path := os.join_path(out, name)
-	if (os.read_bytes(path) or { [] }) == data && data.len > 0 {
-		return
+// publish puts `files` in the folder `out`, all of them or, if there is an error, none: they are
+// written to a folder in it, and moved when all are there, the page last, as a server may be
+// reading. Then what the build before had and this one has not goes away. A `release` has
+// each file compressed too, which it adds to `files`. It returns what there is to tell.
+fn publish(out string, mut files map[string][]u8, release bool) ![]string {
+	os.mkdir_all(out)!
+	mut folder := os.open(out)!
+	$if !windows {
+		C.flock(folder.fd, C.LOCK_EX) // another build of the app waits until this one closes it
 	}
-	part := '${path}.${os.getpid()}.part'
-	os.write_file_array(part, data)!
-	os.mv(part, path)!
-}
-
-// compress writes a .gz and a .br beside each of `files`, which are in `out`, and returns
-// them. V has no brotli: that of node is used, if there is one. The name of a file says what is
-// in it, so a .br that is there already is of the same content.
-fn compress(out string, files map[string][]u8, mut warnings []string) !map[string][]u8 {
-	mut made := map[string][]u8{}
+	part := os.join_path(out, '.part')
+	os.rmdir_all(part) or {} // of a build that was stopped in the middle
+	defer {
+		os.rmdir_all(part) or {}
+		folder.close()
+	}
+	os.mkdir(part)!
 	for name, data in files {
-		made[name + '.gz'] = gzip.compress(data)!
-		write(out, name + '.gz', made[name + '.gz'])!
+		write(part, name, data)!
 	}
-	paths := files.keys().map(os.join_path(out, it))
-	missing := paths.filter(!os.exists(it + '.br'))
-	if missing.len > 0 {
-		mut args := ['node', '-e', brotli_js]
-		args << missing
-		res := os.exec(args)
-		if res.exit_code != 0 {
-			warnings << 'only .gz files, no .br, which take node to write: ${res.output.trim_space()}'
-			return made
+	warnings := if release { compress(part, mut files)! } else { []string{} }
+	old := listed(out)
+	mut names := files.keys().filter(it != 'index.html')
+	names << 'index.html'
+	for name in names {
+		os.mv(os.join_path(part, name), os.join_path(out, name))!
+	}
+	for name in old {
+		if name !in files {
+			os.rm(os.join_path(out, name)) or {}
 		}
 	}
-	for name, _ in files {
-		made[name + '.br'] = os.read_bytes(os.join_path(out, name + '.br'))!
+	return warnings
+}
+
+// listed is what the build before put in the folder `out`, as its manifest says. Nothing else
+// that is there is vcsr's to remove.
+fn listed(out string) []string {
+	text := os.read_file(os.join_path(out, 'manifest.json')) or { return [] }
+	manifest := json2.decode[json2.Any](text) or { return [] }
+	mut names := ['manifest.json.gz', 'manifest.json.br']
+	for entry in (manifest.as_map()['entries'] or { return [] }).as_array() {
+		name := (entry.as_map()['name'] or { continue }).str()
+		if name == os.file_name(name) {
+			names << [name, name + '.gz', name + '.br']
+		}
 	}
-	return made
+	return names
+}
+
+fn write(folder string, name string, data []u8) ! {
+	path := os.join_path(folder, name)
+	os.write_file_array(path, data)!
+	// a disk that is full by the end of it is no error to V
+	if os.file_size(path) != data.len {
+		return error('${path}: the disk took ${os.file_size(path)} of its ${data.len} bytes')
+	}
+}
+
+// compress writes a .gz and a .br beside each of `files`, in `folder`, and adds them to it. The
+// .br are of node, if there is one: V has brotli too, but only where the library of it is.
+fn compress(folder string, mut files map[string][]u8) ![]string {
+	names := files.keys()
+	for name in names {
+		files[name + '.gz'] = gzip.compress(files[name])!
+		write(folder, name + '.gz', files[name + '.gz'])!
+	}
+	mut args := ['node', '-e', brotli_js]
+	args << names.map(os.join_path(folder, it))
+	res := os.exec(args)
+	if res.exit_code != 0 {
+		return ['warning: only .gz files, no .br, which take node to write: ${res.output.trim_space()}']
+	}
+	for name in names {
+		files[name + '.br'] = os.read_bytes(os.join_path(folder, name + '.br'))!
+	}
+	return []
 }
 
 const brotli_js = "const { brotliCompressSync } = require('node:zlib');
-const { readFileSync, writeFileSync, renameSync } = require('node:fs');
-for (const path of process.argv.slice(1)) {
-  const part = `\${path}.br.\${process.pid}.part`;
-  writeFileSync(part, brotliCompressSync(readFileSync(path)));
-  renameSync(part, path + '.br');
-}"
+const { readFileSync, writeFileSync } = require('node:fs');
+for (const path of process.argv.slice(1)) writeFileSync(path + '.br', brotliCompressSync(readFileSync(path)));"
 
 // hashed is the name of a file with the hash of what is in it: core.9f3a1c.wasm.
 fn hashed(name string, ext string, data []u8) string {

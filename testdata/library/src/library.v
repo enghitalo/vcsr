@@ -19,6 +19,13 @@ import strings
 import time
 import vcsr { Signal, signal }
 
+#flag -I @DIR
+#flag -DSCALE=3
+#flag @DIR/scaled.c
+#include "scaled.h"
+
+fn C.scaled(x int) int
+
 struct City {
 	name   string
 	people int
@@ -121,6 +128,15 @@ fn (l &Library) dates() string {
 	return '${day.add_days(1).ymmdd()} ${day.add(time.hour).weekday_str()} ${day.unix()}'
 }
 
+// more says if one more is more, which it is not for the biggest int: it wraps around
+fn (l &Library) more(x int) bool {
+	return x + 1 > x
+}
+
+fn (l &Library) c() string {
+	return '${C.scaled(14)} ${l.more(41)} ${l.more(max_int)}'
+}
+
 fn (mut l Library) tell() {
 	l.now.set(time.utc().format_ss_milli())
 	l.waited.set(l.watch.elapsed().milliseconds())
@@ -132,6 +148,8 @@ fn (mut l Library) tell() {
 	println(last[1..])
 	eprintln('an error')
 	C.printf(c'a %slong line\n', 'very '.repeat(30).str) // which C writes in several pieces at once
+	print('no end')
+	print(' of line')
 }
 
 fn (mut l Library) write() {

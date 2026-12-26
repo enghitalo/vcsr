@@ -23,7 +23,8 @@ function nthComment(el, k) {
   throw new Error(`vcsr: anchor ${k} not found in <${el.localName}>`);
 }
 
-// lines gives `say` a line at a time of the bytes that a program writes.
+// lines gives `say` a line at a time of the bytes that a program writes, and what it leaves
+// with no end of line when it is done for now.
 function lines(say) {
   const text = new TextDecoder();
   let rest = '';
@@ -31,6 +32,7 @@ function lines(say) {
     const all = (rest + text.decode(bytes, { stream: true })).split('\n');
     rest = all.pop();
     all.forEach(say);
+    if (rest) queueMicrotask(() => { if (rest) say(rest); rest = ''; });
   };
 }
 

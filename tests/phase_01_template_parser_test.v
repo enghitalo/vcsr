@@ -615,3 +615,20 @@ fn test_a_component_can_be_a_branch() {
 	assert kids.map(it.kind) == [NodeKind.component, .component]
 	assert !kids[0].is_else && kids[1].is_else
 }
+
+// --- the tags of a page --------------------------------------------------------
+
+fn test_the_tags_of_a_page_are_those_that_a_browser_finds() {
+	page := '<!doctype html><!-- <b> --><HEAD><title>İ <b></title><script>"</head>" < 1</SCRIPT ></head >a < b <br/><p ID = app data-id="x" id=y>'
+	tags := parser.tags(page)
+	assert tags.map(it.name) == ['', 'head', 'title', '/title', 'script', '/script', '/head', 'br',
+		'p']
+	assert page[tags[6].pos..].starts_with('</head >a')
+	assert tags.last().attr('id') == 'app' && tags.last().attr('data-id') == 'x'
+	assert tags.last().attr('class') == ''
+	// what has no end takes the rest of the page
+	assert parser.tags('<a href="x></a><b>').len == 1
+	assert parser.tags('<style><b></b>').len == 1
+	assert parser.tags('<p').len == 1 && parser.tags('<!-- <p>') == [] && parser.tags('<') == []
+	assert parser.tags('<p id="&lt;a">')[0].attr('id') == '<a'
+}

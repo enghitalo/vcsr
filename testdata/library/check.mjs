@@ -33,7 +33,7 @@ export default async (page, { ok, errors }) => {
   ok(waited >= 300 && Math.abs(waited - (now - born)) < 50, `${waited} ms went by`);
 
   // the console: a line there for each line, however it was written
-  ok(said.join('|') === `log [wasm] a line in three parts|log [wasm] and é|error [wasm] an error|log [wasm] a ${'very '.repeat(30)}long line`,
+  ok(said.join('|') === `log [wasm] a line in three parts|log [wasm] and é|error [wasm] an error|log [wasm] a ${'very '.repeat(30)}long line|log [wasm] no end of line`,
     `the console says ${said.map((s) => s.slice(0, 40)).join(', ')} …`);
   ok(errors.splice(0).length === 1, 'an error of the program is one of the page');
 

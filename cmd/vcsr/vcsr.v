@@ -56,8 +56,8 @@ fn main() {
 // --- gen: components → <name>.gen.v ------------------------------------------
 
 fn do_gen(rest []string) ! {
-	pos, _ := parse_args(rest)
-	if pos.len == 0 {
+	pos, _ := parse_args(rest, [])!
+	if pos.len != 1 {
 		return error('gen: which components? A folder of them (examples/counter/src), or one (examples/counter/src/counter)')
 	}
 	comps := if os.is_dir(pos[0]) {
@@ -71,13 +71,16 @@ fn do_gen(rest []string) ! {
 // --- wasm: components → core.wasm + vcsr_host.js -----------------------------
 
 fn do_wasm(rest []string) ! {
-	pos, flags := parse_args(rest)
-	if pos.len == 0 {
+	pos, flags := parse_args(rest, ['release', 'out DIR'])!
+	if pos.len != 1 {
 		return error('wasm: which folder of components? For one, examples/counter/src')
 	}
 	src := pos[0]
 	out := flags['out'] or { os.join_path(os.dir(os.abs_path(src)), 'wasm') }
 	made := toolchain.compile_wasm(src, release: 'release' in flags)!
+	if made.said != '' {
+		eprintln(made.said)
+	}
 	os.mkdir_all(out)!
 	wasm := os.join_path(out, 'core.wasm')
 	os.write_file_array(wasm, made.wasm)!
@@ -93,7 +96,7 @@ fn do_wasm(rest []string) ! {
 // edits). The repo path is baked at compile time (@FILE); if it has moved,
 // re-clone git@github.com:enghitalo/vcsr.git.
 fn do_update(rest []string) ! {
-	_, flags := parse_args(rest)
+	_, flags := parse_args(rest, ['rebuild'])!
 	repo := repo_root()
 	exe := os.executable()
 
@@ -146,9 +149,9 @@ fn git_out(repo string, args ...string) string {
 // --- build: app → <app>/dist -------------------------------------------------
 
 fn do_build(rest []string) ! {
-	pos, flags := parse_args(rest)
-	if pos.len == 0 {
-		return error('build: which app? For one, examples/counter')
+	pos, flags := parse_args(rest, ['release'])!
+	if pos.len != 1 {
+		return error('build: which app? One, as examples/counter')
 	}
 	app := pos[0].trim_right('/')
 	b := bundle.build(app, release: 'release' in flags)!
@@ -162,7 +165,7 @@ fn do_build(rest []string) ! {
 		println('  ${f:-28} ${b.bytes(f)!.len:9} B')
 	}
 	for w in b.meta.warnings {
-		eprintln('warning: ${w}')
+		eprintln(w)
 	}
 	println('  run it:  vcsr serve ${app}')
 }
@@ -170,13 +173,20 @@ fn do_build(rest []string) ! {
 // --- serve: <app>/dist over HTTP ----------------------------------------------
 
 fn do_serve(rest []string) ! {
-	pos, flags := parse_args(rest)
-	if pos.len == 0 {
-		return error('serve: which app? For one, examples/counter')
+	pos, flags := parse_args(rest, ['port N'])!
+	if pos.len != 1 {
+		return error('serve: which app? One, as examples/counter')
 	}
 	port := parse_port(flags['port'] or { '3000' })!
-	dist := os.join_path(pos[0], 'dist')
-	serve.run(if os.is_dir(dist) { dist } else { pos[0] }, port)!
+	serve.run(built(pos[0])!, port)!
+}
+
+// built is the folder that a build wrote in the app `path`, or `path` if it is that one. What
+// else there is in the folder of an app (its sources, a .env) is not for a server to give.
+fn built(path string) !string {
+	return [os.join_path(path, 'dist'), path].filter(os.exists(os.join_path(it, 'manifest.json')))[0] or {
+		error('there is no build in ${path} to serve. First: vcsr build ${path}')
+	}
 }
 
 // parse_port validates a port is 1..65535. V's string.int() silently yields 0
@@ -194,28 +204,33 @@ fn parse_port(s string) !int {
 
 // --- helpers ----------------------------------------------------------------
 
-// parse_args splits positionals from flags. `--out X`/`--port N` take a value;
-// every other `--flag` is a boolean ('true').
-fn parse_args(a []string) ([]string, map[string]string) {
-	mut pos := []string{}
+// parse_args splits what comes after a command into names and flags: those that it has, `known`,
+// where one that takes a value says what (`port N`).
+fn parse_args(args []string, known []string) !([]string, map[string]string) {
+	mut names := []string{}
 	mut flags := map[string]string{}
-	mut i := 0
-	for i < a.len {
-		x := a[i]
-		if x.starts_with('--') {
-			key := x[2..]
-			if key in ['out', 'port'] && i + 1 < a.len && !a[i + 1].starts_with('--') {
-				flags[key] = a[i + 1]
-				i += 2
-				continue
-			}
-			flags[key] = 'true'
-		} else {
-			pos << x
+	for i := 0; i < args.len; i++ {
+		if !args[i].starts_with('-') {
+			names << args[i]
+			continue
 		}
-		i++
+		name, mut value := args[i][1..].split_once('=') or { args[i][1..], '' }
+		flag := known.filter('-' + it.all_before(' ') == name)[0] or {
+			return error('there is no ${args[i]} here: ' + if known.len > 0 {
+				'only --${known.join(', --')}'
+			} else {
+				'it takes no flags'
+			})
+		}
+		if flag.contains(' ') && value == '' {
+			i++
+			value = args[i] or { return error('--${flag}: what is the ${flag.all_after(' ')}?') }
+		} else if !flag.contains(' ') && value != '' {
+			return error('${args[i]}: --${flag} takes no value')
+		}
+		flags[flag.all_before(' ')] = value
 	}
-	return pos, flags
+	return names, flags
 }
 
 fn strip_known_ext(p string) string {

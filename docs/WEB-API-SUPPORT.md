@@ -17,7 +17,8 @@ What a component can reach of the page it runs in, as seen in Chrome with module
 | The address of the page, its history, links | ✅ | routes in `app.json`, and `vcsr.router`: `path()`, `query('q')`, `visit(…)`, `back()` ([router](../examples/router)) |
 | `localStorage`, the clipboard, the title of the page | ❌ | there is no way for a component to call a function of the browser |
 | `fetch`, timers, `requestAnimationFrame`, `WebSocket`, IndexedDB | ❌ | the same, and they answer later: they need a way back in |
-| Threads, waiting, files, sockets | ❌ | a page has none of them to give: V gets an error |
+| Threads, waiting, files | ❌ | a page has none of them to give: V gets an error |
+| Sockets | ❌ | what uses `net` does not compile |
 
 ## What the ❌ of the browser's own functions need
 
