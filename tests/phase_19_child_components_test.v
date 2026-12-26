@@ -631,6 +631,8 @@ fn test_the_command_knows_the_components_beside_a_file_and_refuses_a_circle() {
 	alone := os.exec([vcsr_exe, 'gen', os.join_path(dir, 'ant')])
 	assert alone.exit_code == 0, alone.output
 	assert os.exec([vcsr_exe, 'gen', dir]).exit_code != 0
+	none_there := os.exec([vcsr_exe, 'gen', os.join_path(dir, 'cow')])
+	assert none_there.exit_code != 0 && none_there.output.contains('there is no component ${dir}/cow: it is a'), none_there.output
 	bad := os.exec([vcsr_exe, 'gen', os.join_path(dir, 'bee')])
 	assert bad.exit_code != 0 && bad.output.count('bee: no @[vcsr.Component]') == 1, bad.output
 	os.write_file(os.join_path(dir, 'bee.v'), 'module main\nimport vcsr\n@[vcsr.Component]\nstruct Bee {}\n')!

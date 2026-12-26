@@ -46,11 +46,10 @@ pub fn generate(src string) ![]component.Component {
 pub fn generate_one(base string) !component.Component {
 	src := os.dir(base)
 	path := os.join_path(src, os.file_name(base))
-	if path !in components_in(src) {
+	read := analyze(src, path)!
+	comp := read.comps[path] or {
 		return error('there is no component ${base}: it is a ${base}.v and a ${base}.html')
 	}
-	read := analyze(src, path)!
-	comp := read.comps[path] or { return error('${path}: it was not read') }
 	write(src, [comp]) or { return error(err.msg() + read.wrong) }
 	return comp
 }
