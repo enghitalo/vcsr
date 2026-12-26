@@ -79,9 +79,15 @@ fn (mut n Node) set_text(s string) {
 
 // --- the DOM primitives (see bind.v) -----------------------------------------
 
+// dom_mount does nothing: there is no page, and html() shows the view as it is.
+fn dom_mount(_root NodeRef, _sel string) {}
+
+// dom_add_style does nothing either: styles() has them.
+fn dom_add_style(_css string) {}
+
 // materialize clones the skeleton and resolves every slot's node.
 fn materialize(t Template) (NodeRef, []NodeRef) {
-	add_style(t.css) // the page's stylesheets: see styles()
+	add_style(t.css)
 	mut root := build_tree(t)
 	mut slots := []NodeRef{cap: t.slots.len}
 	for d in t.slots {

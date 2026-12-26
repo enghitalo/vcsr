@@ -21,6 +21,7 @@ pub enum SlotKind {
 	list    // @for: `row` is the per-item sub-template, keyed by `key_expr`
 	toggle  // class:name: class `name` is on while `expr` is true
 	classes // :class: the classes `expr` names are added beside the static ones
+	child   // a child component: an anchor comment; the view of `child` renders before it
 }
 
 // TextPart is one piece of a text slot: literal text, or an expression whose
@@ -51,9 +52,8 @@ pub fn is_flag(node ast.Node, name string) bool {
 // comment `<!---->` in the skeleton (user comments never reach the skeleton, so
 // every comment there is an anchor), and its slot is addressed as `path` (the
 // container element) + `anchor` (which of the container's comment children).
-// A child component leaves one too: its tag never reaches the browser's parser
-// (which would read `<Link>` as a void <link>), and until child components
-// render (roadmap 7) the anchor marks where it mounts.
+// A child component leaves one too, where its view goes: its tag never reaches the
+// browser's parser, which would read `<Link>` as a void <link>.
 pub const anchor_html = '<!---->'
 
 pub struct SlotDesc {
@@ -76,6 +76,7 @@ pub mut:
 	keys        []string         // @event: the keys it is for, e.g. ['Enter'] (none: any)
 	row         CompiledTemplate // sub-template for cond/list
 	elses       []ElseBranch     // @if: the @else-if / @else branches that follow it
+	child       ast.Node         // a child component: its tag, props and events
 }
 
 // ElseBranch is one @else-if (`cond_expr` set) or @else (`cond_expr` empty)
@@ -91,6 +92,9 @@ pub fn (s SlotDesc) text_exprs() []string {
 	return s.parts.filter(it.is_expr).map(it.text)
 }
 
+// CompiledTemplate is a component's template, or a row's. One whose root is a child
+// component has no markup: only the anchor and the slot of the child, whose view is its
+// view too (see is_child).
 pub struct CompiledTemplate {
 pub mut:
 	html  string
@@ -99,6 +103,11 @@ pub mut:
 	// browser only reads `<circle>` as SVG inside an `<svg>`, so the skeleton is
 	// parsed inside one
 	wrap string
+}
+
+// is_child reports whether the root of the template is a child component.
+pub fn (ct CompiledTemplate) is_child() bool {
+	return ct.html == anchor_html
 }
 
 @[params]
@@ -110,17 +119,14 @@ pub:
 }
 
 // compile turns a parsed template Tree into its static skeleton + slot table.
-// The root is what the runtime clones and mounts, so it must be a plain HTML
-// element: not a component, and not conditional or repeated.
+// The root is what the runtime clones and mounts, so it is one element, not conditional
+// or repeated.
 pub fn compile(tree ast.Tree, opt CompileOpt) !CompiledTemplate {
 	root := tree.root
-	if root.kind == .component {
-		return error('the root of a template must be an HTML element, not the component <${root.tag}>: wrap it in one')
-	}
 	if root.cond != none || root.each != none || root.is_else {
 		return error('the root element <${root.tag}> of a template cannot have @if, @else or @for: wrap it in an element')
 	}
-	return compile_node(root, opt.scope_attr, '')!
+	return compile_node(root, opt.scope_attr, parser.part_of(root.tag))!
 }
 
 // compile_node compiles `root` as a template of its own: the component's, or a
@@ -138,8 +144,13 @@ fn compile_node(root ast.Node, scope string, ns string) !CompiledTemplate {
 // serialize emits the static HTML for `node` (placed at `path`, inside foreign
 // content `ns`) and appends any slots it contributes to `sl`.
 fn serialize(node ast.Node, path []int, scope string, ns string, mut sl []SlotDesc) !string {
-	if node.kind == .component {
-		return anchor_html // the root of a @for/@if row (see anchor_html)
+	if node.kind == .component { // the root of the template, or of a row
+		sl << SlotDesc{
+			kind:   .child
+			anchor: 0
+			child:  node
+		}
+		return anchor_html
 	}
 	mut s := '<' + node.tag
 	for a in node.attrs {
@@ -346,7 +357,14 @@ fn serialize(node ast.Node, path []int, scope string, ns string, mut sl []SlotDe
 				}
 			} else if child.is_else {
 				return error('@else on <${child.tag}> does not follow an @if')
-			} // a component: where it mounts (roadmap 7); see anchor_html
+			} else {
+				sl << SlotDesc{
+					kind:   .child
+					path:   path.clone()
+					anchor: ai
+					child:  child
+				}
+			}
 			s += anchor_html
 			ai++
 		}

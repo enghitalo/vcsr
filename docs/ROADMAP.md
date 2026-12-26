@@ -36,9 +36,11 @@ ships an example under `examples/` whose README shows a screenshot taken by
 - [x] **6. Events and forms** ★ `examples/forms`
   Modifiers (`.prevent`, `.stop`, key filters like `.enter`), event values,
   `@bind` for checkboxes, selects and numbers.
-- [ ] **7. Child components** ★ `examples/components`
-  `vcsr gen <dir>` over every triplet; boundary mount with static/bound props
-  and events up to the parent; then inlining for one-off children.
+- [x] **7. Child components** ★ `examples/components`
+  `vcsr gen <dir>` over every triplet; a component is a view of its own, given
+  values, props, signals and handlers by the fields of its struct; `on_mount()`
+  and `on_destroy()`. Merging one-off children into the parent was measured and
+  left out ([why](COMPONENTS.md#why-it-is-not-merged-into-the-parent)).
 
 ## Milestone 3 — apps
 

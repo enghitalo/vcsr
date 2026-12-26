@@ -1,0 +1,8 @@
+<li class="song">
+  <div class="about">
+    <Editable label="Title" :text="track.title" @saved="renamed.emit($event)" />
+    <small class="artist">{{ track.artist }}</small>
+  </div>
+  <Stars :label="track.title" :value="track.stars" @rated="rated.emit($event)" />
+  <button class="remove" :aria-label="'Remove ' + track.title" @click="removed.emit()">×</button>
+</li>

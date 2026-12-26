@@ -202,6 +202,10 @@ fn test_free_idents_sees_inside_string_interpolation_and_past_escapes() {
 	assert bind.free_idents("'Hi \${name}, you have \${count + 1}' + tail") == ['name', 'count',
 		'tail']
 	assert bind.free_idents("'\${user.name}'") == ['user']
+	// a raw string has no escapes and no interpolations
+	assert bind.free_idents("path.replace(r'\\', sep)") == ['path', 'sep']
+	assert bind.free_idents('r\'\${a}\' + r + \'r\' + r"\\"') == ['r']
+	assert bind.free_idents("'\${path.replace(r'\\', sep)}' + b") == ['path', 'sep', 'b']
 }
 
 // --- review of #15: regressions (#23 #29) ------------------------------------

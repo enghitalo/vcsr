@@ -55,8 +55,7 @@ From [src/todos.html](src/todos.html):
 | an element takes one `@for`, and no `@if` beside it | put the other on a wrapper, or filter the list |
 | a loop variable is not called `type`, `it`, `match`, … | it is a variable of the V code vcsr generates |
 
-A child component as a row leaves nothing until child components render
-([roadmap](../../docs/ROADMAP.md) item 7).
+A row can be a component too: see [components](../components).
 
 ## Files
 

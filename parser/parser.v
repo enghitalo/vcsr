@@ -66,6 +66,36 @@ pub fn is_void(tag string) bool {
 // as HTML again (so does <annotation-xml>, depending on its encoding).
 const html_holders = ['foreignobject', 'desc', 'title', 'mi', 'mo', 'mn', 'ms', 'mtext']
 
+// svg_parts and math_parts are the elements that are only found inside an <svg> or a
+// <math>, beside the filters of SVG (`feBlend`). A component whose root is one of them is
+// a part of a picture or of a formula. <a>, <title>, <style> and <script> are in HTML too,
+// so as a root they are HTML.
+const svg_parts = ['animate', 'animatemotion', 'animatetransform', 'circle', 'clippath', 'defs',
+	'desc', 'ellipse', 'filter', 'foreignobject', 'g', 'image', 'line', 'lineargradient', 'marker',
+	'mask', 'metadata', 'mpath', 'path', 'pattern', 'polygon', 'polyline', 'radialgradient', 'rect',
+	'set', 'stop', 'switch', 'symbol', 'text', 'textpath', 'tspan', 'use', 'view']
+
+const math_parts = ['annotation', 'annotation-xml', 'maction', 'menclose', 'merror', 'mfrac', 'mi',
+	'mmultiscripts', 'mn', 'mo', 'mover', 'mpadded', 'mphantom', 'mprescripts', 'mroot', 'mrow',
+	'ms', 'mspace', 'msqrt', 'mstyle', 'msub', 'msubsup', 'msup', 'mtable', 'mtd', 'mtext', 'mtr',
+	'munder', 'munderover', 'semantics']
+
+// part_of is what the root element `tag` of a component is a part of: 'svg', 'math', or ''
+// for an element of HTML, <svg> and <math> themselves, and another component.
+pub fn part_of(tag string) string {
+	name := lower(tag)
+	if is_component_name(tag) {
+		return ''
+	}
+	return if name in svg_parts || (name.starts_with('fe') && !name.contains('-')) {
+		'svg'
+	} else if name in math_parts {
+		'math'
+	} else {
+		''
+	}
+}
+
 // holds_html reports whether the children of `node`, an SVG or MathML element,
 // are HTML.
 pub fn holds_html(node ast.Node) bool {
@@ -114,6 +144,9 @@ fn parse(src string, html bool) !ast.Tree {
 	p.skip_ws_and_comments()
 	if p.pos >= p.src.len {
 		return error('empty template')
+	}
+	if !html && part_of(p.root_name()) != '' {
+		p.foreign++
 	}
 	root := p.parse_element()!
 	p.skip_ws_and_comments()
@@ -632,6 +665,12 @@ fn (p &Parser) starts_markup() bool {
 	}
 	n := p.src[p.pos + 1]
 	return n.is_letter() || n == `/` || n == `!`
+}
+
+// root_name is the name in the tag at pos, or '' if there is none.
+fn (p &Parser) root_name() string {
+	tag := p.src[p.pos..].all_before('>').trim_left('<').trim_right('/')
+	return tag.fields()[0] or { '' }
 }
 
 // at is where `pos` is, for error messages.

@@ -1,0 +1,15 @@
+<section class="playlist">
+  <header>
+    <h2>Road trip</h2>
+    <Stars label="Average" :value="average" readonly />
+  </header>
+  <div class="bar">
+    <Search label="Find a song" :text="query" />
+    <button class="sort" @click="sort">Best first</button>
+  </div>
+  <ul class="songs">
+    <Song @for="track in found" :key="track.id" :track="track" @rated="rate(track.id, $event)"
+      @renamed="rename(track.id, $event)" @removed="remove(track.id)" />
+  </ul>
+  <p @if="found.len == 0" class="none">No song has “{{ query }}” in its title.</p>
+</section>

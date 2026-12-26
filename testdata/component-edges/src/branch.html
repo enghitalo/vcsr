@@ -1,0 +1,1 @@
+<li class="branch">{{ node.name }}<ul @if="node.kids.len > 0"><Branch @for="kid in node.kids" :node="kid" /></ul></li>

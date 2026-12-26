@@ -6,24 +6,44 @@ module component
 
 import vcsr.bind
 
-// Logic is what vcsr reads from `name.v`.
-struct Logic {
-	name    string
+// Logic is what vcsr reads from `name.v`: what a template of the component, or of one that
+// uses it, can name.
+pub struct Logic {
+pub:
+	name string
+mut:
+	mod     string // the module it is in
 	fields  []Field
 	methods []string
 	types   Types
+}
+
+// Field is a field of the component's struct.
+struct Field {
+	name     string
+	in_v     string // its name in V code, which is `@type` for one called like a keyword
+	decl     string // its type as declared, with the names of other modules in full
+	kind     FieldKind
+	typ      string // the type a template sees: that of the value in a signal, a prop or an event
+	required bool   // whoever uses the component has to give it
+}
+
+enum FieldKind {
+	plain  // a value that vcsr does not follow
+	signal // a &vcsr.Signal[T]
+	prop   // a vcsr.Prop[T]
+	event  // a vcsr.Emitter ('' as typ), or a vcsr.EmitterOf[T]
 }
 
 // Types is what the logic file says about types: that of each field and what each
 // method returns, by `Struct.member`.
 struct Types {
 mut:
-	fields   map[string]string
-	returns  map[string]string
-	takes    map[string]int    // how many arguments each method takes
-	aliases  map[string]string // `type Names = []string`
-	enums    []string
-	imported []string // the names it imports by themselves: `import store { Post }`
+	fields  map[string]string
+	returns map[string]string
+	takes   map[string]int    // how many arguments each method takes
+	aliases map[string]string // `type Names = []string`
+	enums   []string
 }
 
 // real is what `typ` stands for, if it is another name of a type.
@@ -43,46 +63,63 @@ fn (t Types) knows(typ string) bool {
 	return is_of_v || name in t.enums || t.fields.keys().any(it.starts_with('${name}.'))
 }
 
-fn parse_logic(source string) !Logic {
+// read_logic reads the logic file of a component.
+pub fn read_logic(source string) !Logic {
 	text := code_only(source)
-	at := find_word_from(text, 'struct', component_mark(text))
+	imports := parse_imports(text)
+	at := find_word_from(text, 'struct', component_mark(text, imports))
 	if at < 0 {
 		return error('no @[vcsr.Component] struct found in logic file')
 	}
 	name, body := struct_at(text, at)!
-	mut types := Types{
-		imported: parse_imports(text)
+	if text[at..].all_before('{').contains('[') {
+		return error('${name} has type parameters, and a tag has no way to say them: give the component a type of its own')
+	}
+	mut logic := Logic{
+		name:   name
+		mod:    module_of(text)
+		fields: parse_fields(body, imports)
+	}
+	for f in logic.fields {
+		what := f.decl.trim_left('&')
+		if what in ['vcsr.Signal', 'vcsr.Prop', 'vcsr.EmitterOf'] {
+			return error('`${f.name}` of ${name} is a ${what} and does not say of what: ${what}[int], for one')
+		}
 	}
 	for i := find_word_from(text, 'struct', 0); i >= 0; i = find_word_from(text, 'struct', i + 1) {
 		owner, members := struct_at(text, i) or { continue }
-		for f in parse_fields(members) {
-			types.fields['${owner}.${f.name}'] = f.decl
+		for f in parse_fields(members, imports) {
+			logic.types.fields['${owner}.${f.name}'] = f.decl
 		}
 	}
 	mut depth := 0 // brackets open at the start of a line: a field may be called `type`
 	for line in text.split('\n') {
 		words := line.trim_space().trim_string_left('pub ').fields()
 		if depth == 0 && words.len > 3 && words[0] == 'type' && words[2] == '=' {
-			types.aliases[words[1]] = words[3..].join(' ')
+			logic.types.aliases[words[1]] = words[3..].join(' ')
 		} else if depth == 0 && words.len > 1 && words[0] == 'enum' {
-			types.enums << words[1].trim_right('{')
+			logic.types.enums << words[1].trim_right('{')
 		}
 		depth += brackets_open(line)
 	}
-	mut methods := []string{}
 	for m in parse_methods(text) {
-		types.returns['${m.owner}.${m.name}'] = m.returns
-		types.takes['${m.owner}.${m.name}'] = m.takes
+		logic.types.returns['${m.owner}.${m.name}'] = in_full(m.returns, imports)
+		logic.types.takes['${m.owner}.${m.name}'] = m.takes
 		if m.owner == name {
-			methods << m.name
+			logic.methods << m.name
 		}
 	}
-	return Logic{
-		name:    name
-		fields:  parse_fields(body)
-		methods: methods
-		types:   types
+	return logic
+}
+
+// field is the field called `name`.
+fn (l &Logic) field(name string) ?Field {
+	for f in l.fields {
+		if f.name == name {
+			return f
+		}
 	}
+	return none
 }
 
 // struct_at reads the name and the body of the struct whose `struct` is at `at`.
@@ -108,7 +145,7 @@ fn struct_at(src string, at int) !(string, string) {
 	return name, src[j + 1..closing(src, j)]
 }
 
-fn parse_fields(body string) []Field {
+fn parse_fields(body string, imports []Import) []Field {
 	mut out := []Field{}
 	mut depth := 0 // brackets open at the start of a line: it goes on with a default value
 	for raw in body.split('\n') {
@@ -121,17 +158,23 @@ fn parse_fields(body string) []Field {
 			continue
 		}
 		// `name type [= default] [@[attribute]]`
-		name := line.fields()[0]
+		written := line.fields()[0]
+		name := written.trim_string_left('@')
 		if !name.is_identifier() {
 			continue
 		}
-		decl := line[name.len..].all_before('=').all_before('@[').trim_space()
-		inner := signal_value(decl)
+		said := line[written.len..].all_before('@[')
+		group := line[written.len + said.len..].trim_string_left('@')
+		decl := in_full(said.all_before('=').trim_space(), imports)
+		kind, typ := kind_of(decl)
+		is_ref := decl.starts_with('&') || (kind == .prop && typ.starts_with('&'))
 		out << Field{
-			name:      name
-			typ:       if inner != '' { inner } else { decl }
-			decl:      decl
-			is_signal: inner != ''
+			name:     name
+			in_v:     written
+			decl:     decl
+			kind:     kind
+			typ:      typ
+			required: (is_ref && !said.contains('=')) || 'required' in attributes(group)
 		}
 	}
 	return out
@@ -221,17 +264,4 @@ fn items_in(list string) int {
 		}
 	}
 	return if toks.len == 0 { 0 } else { n + 1 }
-}
-
-// parse_imports lists the names the file imports by themselves.
-fn parse_imports(src string) []string {
-	mut out := []string{}
-	for i := find_word_from(src, 'import', 0); i >= 0; i = find_word_from(src, 'import', i + 1) {
-		line := src[i..].all_before('\n')
-		if line.contains('{') {
-			open := i + line.index_u8(`{`)
-			out << src[open + 1..closing(src, open)].replace(',', ' ').fields()
-		}
-	}
-	return out
 }

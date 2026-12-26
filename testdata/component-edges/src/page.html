@@ -1,0 +1,28 @@
+<main class="page">
+  <p class="says"><Say /><Say text="a &amp; b" loud /><Say :text="title" times="2" :size="size" scale="-0.5" /><Say :text="title.to_upper()" :mark="'* '" :size=".large" loud="false" /></p>
+  <p class="counts"><Count :n="n" /><Count :n="n" step="5" /><Count :n="own.n" :step="by" /><i>{{ n }}</i></p>
+  <ul class="lines"><Line @for="(i, track) in tracks" :key="track.id" :track="track" :index="i" @gone="drop(track.id)" @renamed="rename(track.id, $event)" @picked="tell($event.title)" /></ul>
+  <section class="groups"><div @for="group in groups"><h4 :title="group.type">{{ group.name }}</h4><Say @for="(i, track) in group.tracks" :text="group.name + '/' + track.title + '/' + i.str() + '/' + n.str()" /></div></section>
+  <div class="either"><Say @if="n > 3" text="many" /><Link @else-if="n == 3" to="/three" :text="title" /><b @else>few</b></div>
+  <ul class="tree"><Branch :node="tree" path="/" /></ul>
+  <table><tbody class="grid"><Cells @for="row in grid" :row="row" /></tbody></table>
+  <select class="choice" @bind="choice"><Choice @for="c in choices" :value="c" /></select>
+  <svg class="dots" viewBox="0 0 100 10"><Dot @for="row in grid" :x="row[0] * 10" /><Pic :size="n" /></svg><math><Term :up="n" type="half" /></math>
+  <p class="lives"><Life name="a" @tell="tell($event)" /><span @if="alive"><Keeper :id="n" @saved="tell('#' + $event.str())" /><Life name="b" @tell="tell($event)" /><Wrap @for="kid in kids" :key="kid" :name="kid" @tell="tell($event)" /></span></p>
+  <!-- what they show is there no more by the time they leave -->
+  <p class="first"><span @if="kids.len > 0"><Life :name="kids[0]" @tell="tell($event)" /><Saver :name="kids[0]" @saved="tell('=' + $event)" /><Guest :name="kids[0]" :all="names" :has="kids.len > 2" :spare="kids[2]" @tell="tell($event)" /></span></p>
+  <p class="ticks"><Tick :on="large" :tags="kids" /><Tick @for="note in notes" :on="note.done" :tags="note.tags" /></p>
+  <p class="asks">{{ errors.len }}<button class="b-ask" @click="ask">ask</button><button class="b-done" @click="done">done</button></p>
+  <nav>
+    <button class="b-title" @click="title.set('two')">title</button>
+    <button class="b-large" @click="large.set(!large)">large</button>
+    <button class="b-add" @click="add">add</button>
+    <button class="b-turn" @click="turn">turn</button>
+    <button class="b-grow" @click="grow">grow</button>
+    <button class="b-alive" @click="alive.set(!alive)">alive</button>
+    <button class="b-swap" @click="swap">swap</button>
+    <button class="b-empty" @click="kids.set([])">empty</button>
+    <button class="b-deep" @click="deep(400)">deep</button>
+  </nav>
+  <p class="log">{{ said }}</p>
+</main>

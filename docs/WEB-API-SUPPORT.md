@@ -161,8 +161,8 @@ async at all.
   `fetch`, `setTimeout`/rAF, `WebSocket`/`EventSource`, and IndexedDB.
 - The only host→guest path in the runtime is `Instance.dispatch(i, event)`
   ([`runtime/runtime.v:212-217`](../runtime/runtime.v#L212)), a **manual**
-  synchronous DOM-event fire. There is no event loop, no microtask queue, no
-  `on_mount` lifecycle hook, no async callback dispatcher.
+  synchronous DOM-event fire. There is no event loop, no microtask queue, no async
+  callback dispatcher. (Components do have `on_mount()` since roadmap item 7.)
 
 → `fetch`, timers, sockets, and IndexedDB are **unrepresentable** in V as it
 exists — they cannot even be unit-tested on the native backend, let alone run.
@@ -223,8 +223,8 @@ presence in the repo (the `random_get` referenced in §5 is in the *external*
 The aspirational shape is sketched in
 [`examples/spa/src/components/reports.v`](../examples/spa/src/components/reports.v)
 — `import dom { fetch }`, `on_mount`, `spawn r.load()`, `router.param('id')` — but
-the file header says *"Illustrative source"* and **none of those symbols exist**
-in the codebase.
+the file header says *"Illustrative source"* and, but for `on_mount`, **none of those
+symbols exist** in the codebase.
 
 ---
 
@@ -243,8 +243,8 @@ Grouped by gate, smallest-first:
    browser path stays unverifiable until Gate 1 lands.
 2. **Close Gate 2 (async — design work).** Add (a) a Promise/deferred cell + a
    pending-callback queue to the `js_ffi.v` mock so a stored `JsCallback` can fire
-   *after* the current call returns; (b) an `on_mount`/lifecycle hook in
-   `runtime/app.v`; (c) a real host→guest **callback dispatcher** that registers a
+   *after* the current call returns; (b) ~~an `on_mount` lifecycle hook~~ (there since
+   roadmap item 7); (c) a real host→guest **callback dispatcher** that registers a
    V callback into `__indirect_function_table` and an exported entry point the
    host invokes on resolution (the `on_response`/`on_fetch` pattern, but
    generated). This unlocks `fetch`, timers, sockets, IndexedDB together.

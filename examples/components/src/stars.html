@@ -1,0 +1,4 @@
+<span class="stars" role="group" :aria-label="'${label}: ${value} of ${max}'">
+  <button @for="n in 1 .. max + 1" class="star" class:on="n <= value" :disabled="readonly"
+    :aria-label="n" @click="rated.emit(n)">★</button>
+</span>

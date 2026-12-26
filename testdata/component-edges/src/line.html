@@ -1,0 +1,8 @@
+<li class="line" class:open="open">
+  {{ index + 1 }}. <Say :text="track.title" />
+  <button class="more" @click="toggle">more</button>
+  <button class="shout" @click="renamed.emit(track.title + '!')">!</button>
+  <button class="pick" @click="picked.emit(track)">pick</button>
+  <button class="drop" @click="gone.emit()">drop</button>
+  <i @if="open" class="tags"><Say @for="tag in track.tags" :text="tag" mark="#" /></i>
+</li>

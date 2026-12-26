@@ -41,6 +41,7 @@ pub enum SlotKind {
 	list    // @for: an anchor; its rows, one per item, render before it (list.v)
 	toggle  // class:name: class `name` is on while the expression is true
 	classes // :class: the classes the expression names, beside the static ones
+	child   // a child component: an anchor; its view renders before it (child.v)
 }
 
 // SlotDesc locates one hole and says what it is. Emitted as a plain const by
@@ -81,14 +82,13 @@ pub fn live_handles() int {
 	return vcsr_live_handles
 }
 
-// add_style records `css` as added, and reports whether it is new (so the
-// backend adds it to the page once, however many instances there are).
-fn add_style(css string) bool {
-	if css == '' || css in vcsr_styles {
-		return false
+// add_style adds `css` to the page, once however many instances ask for it. A template
+// brings its own; a component that is all another one has none to bring it.
+pub fn add_style(css string) {
+	if css != '' && css !in vcsr_styles {
+		vcsr_styles << css
+		dom_add_style(css)
 	}
-	vcsr_styles << css
-	return true
 }
 
 // class_diff lists the classes to remove (in `old`, not in `new`, and not

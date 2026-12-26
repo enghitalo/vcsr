@@ -62,6 +62,9 @@ fn (p &Parser) read_event(tag string, attr string, handler string, pos int) !ast
 	if name in ['bind', 'if', 'else-if', 'else', 'for'] {
 		return error('@${attr} on <${tag}> at ${p.at(pos)}: @${name} takes no modifiers')
 	}
+	if parts.len > 1 && is_component_name(tag) {
+		return error('@${attr} on <${tag}> at ${p.at(pos)}: modifiers are for the events of the browser, and <${tag}> is a component')
+	}
 	mut modifiers := []string{}
 	mut keys := []string{}
 	for m in parts[1..] {
