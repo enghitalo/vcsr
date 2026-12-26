@@ -37,6 +37,11 @@ export default async (page, { ok, errors }) => {
     `the console says ${said.map((s) => s.slice(0, 40)).join(', ')} …`);
   ok(errors.splice(0).length === 1, 'an error of the program is one of the page');
 
+  said.length = 0;
+  await page.click('#app .complain');
+  ok(said.join('|') === 'error [wasm] a |error [wasm] -21474836480 text 0x10af0|error [wasm]    42 ff 1.50', `and what C prints there: ${said.join(', ')}`);
+  errors.splice(0);
+
   // what a page does not have
   await page.click('#app .write');
   ok((await text('.file')).startsWith('no file in "": '), `a file can't be written, and V hears so: ${await text('.file')}`);

@@ -36,6 +36,25 @@ fn no_closures(c []string) ! {
 	}
 }
 
+// said are the formats that runtime/say.c knows, as V writes them in its C.
+const said = ['"%d"', '"%p"', '"%p\\n"', '"%s"', '"%.*s\\n"']
+
+// say has runtime/say.c print what V says on stderr, in the C that V wrote. A call with any
+// other format, which only the app itself or a module of it makes, keeps the printf of the
+// libc, and then the module has that one too.
+fn say(c string) string {
+	mut text := c
+	mut others := text.count('v3_eprintf(') - 1 // and the macro itself
+	for format in said {
+		text = text.replace('fprintf(stderr, ${format}, ', 'vcsr_say(${format}, ')
+		others -= text.count('v3_eprintf(${format}, ')
+	}
+	if others > 0 {
+		return text
+	}
+	return text.replace('fprintf(v3_eprint_begin(), __VA_ARGS__)', '(v3_eprint_begin(), vcsr_say(__VA_ARGS__))')
+}
+
 // wasi_sdk is the folder of the wasi-sdk, which has the C compiler and the libc for a module.
 pub fn wasi_sdk() !string {
 	sdk := os.getenv_opt('WASI_SDK') or { '/opt/wasi-sdk' }
@@ -67,8 +86,8 @@ fn c_to_wasm(sdk string, c_file string, wasm string, exports []string, release b
 	// The stack is below everything else, where running out of it is an error, and not data
 	// that changes (see runtime/wasi_compat/README.md for its size).
 	args << ['-Wl,--stack-first', '-Wl,-z,stack-size=${1024 * 1024 + 64 * 1024}']
-	args << if release { ['-Oz', '-Wl,--strip-all'] } else { ['-O0', '-Wl,--strip-debug'] }
-	args << ['-o', wasm, c_file]
+	args << if release { ['-Oz', '-flto', '-Wl,--strip-all'] } else { ['-O0', '-Wl,--strip-debug'] }
+	args << ['-o', wasm, c_file, os.join_path(runtime, 'say.c')]
 	run('clang', args)!
 }
 

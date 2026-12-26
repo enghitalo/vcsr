@@ -134,6 +134,18 @@ fn (mut l Library) tell() {
 	C.printf(c'a %slong line\n', 'very '.repeat(30).str) // which C writes in several pieces at once
 }
 
+// complain prints what vcsr has its own printf for (see runtime/say.c), and what it has not.
+fn (l &Library) complain() {
+	eprint('a \0b')
+	eprintln('')
+	C.fprintf(C.stderr, c'%d', int(-2147483647 - 1))
+	C.fprintf(C.stderr, c'%d', 0)
+	C.fprintf(C.stderr, c'%s', c' text ')
+	C.fprintf(C.stderr, c'%p', voidptr(0x10af))
+	C.fprintf(C.stderr, c'%p\n', voidptr(0))
+	C.fprintf(C.stderr, c'%5d %x %.2f\n', 42, 255, 1.5)
+}
+
 fn (mut l Library) write() {
 	l.file.set('')
 	os.write_file('/a.txt', 'text') or {

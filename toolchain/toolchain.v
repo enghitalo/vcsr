@@ -177,7 +177,9 @@ pub fn compile_wasm(src string, opt Options) !Module {
 	}
 	os.symlink(home, link)!
 	v_to_c(src, c_file, work)!
-	no_closures(os.read_lines(c_file)!)!
+	c := os.read_file(c_file)!
+	no_closures(c.split_into_lines())!
+	os.write_file(c_file, say(c))!
 	c_to_wasm(sdk, c_file, wasm, exports(src)!, opt.release)!
 	return Module{
 		wasm: os.read_bytes(wasm)!

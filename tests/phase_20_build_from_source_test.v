@@ -290,6 +290,9 @@ fn test_a_folder_of_components_is_all_it_takes() {
 	assert small.bytes(name)!.len < quick.bytes(core)!.len
 	assert small.bytes(name + '.gz')!.len < small.bytes(name)!.len
 	assert !os.exists('${dir}/dist/${core}')
+	// the printf of the libc, a fifth of it, is not there for what V says on stderr
+	assert !holds(small, '0X+0X') && !holds(quick, '0X+0X')
+	assert small.bytes(name)!.len < 40_000
 	// the page can call what the app exports, and what nothing uses is not there
 	for called in ['_vinit', 'boot', 'refresh', 'more', 'memory', '__indirect_function_table'] {
 		assert holds(small, [u8(called.len)].bytestr() + called), called

@@ -71,4 +71,7 @@ VCSR_IMPORT(host_mount) void host_mount(int root, const unsigned char* sel, int 
 // vcsr_input_ptr(int) -> int, vcsr_dispatch_input(id, gen, ptr, len)
 VCSR_IMPORT(host_init) void host_init(void* dispatch, void* input_ptr, void* dispatch_input);
 
+// not of the host: what V says on stderr (see say.c)
+void vcsr_say(const char* format, ...);
+
 #endif
