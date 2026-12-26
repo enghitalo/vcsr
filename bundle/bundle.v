@@ -236,8 +236,9 @@ fn page_css(dir string, app toolchain.App) !string {
 // each file compressed too, which it adds to `files`. It returns what there is to tell.
 fn publish(out string, mut files map[string][]u8, release bool) ![]string {
 	os.mkdir_all(out)!
-	mut folder := os.open(out)!
+	mut folder := os.File{}
 	$if !windows {
+		folder = os.open(out)!
 		C.flock(folder.fd, C.LOCK_EX) // another build of the app waits until this one closes it
 	}
 	part := os.join_path(out, '.part')
@@ -251,18 +252,24 @@ fn publish(out string, mut files map[string][]u8, release bool) ![]string {
 		write(part, name, data)!
 	}
 	warnings := if release { compress(part, mut files)! } else { []string{} }
-	old := listed(out)
-	mut names := files.keys().filter(it != 'index.html')
-	names << 'index.html'
-	for name in names {
+	gone := listed(out).filter(it !in files)
+	for name in files.keys().filter(it != 'index.html') {
 		os.mv(os.join_path(part, name), os.join_path(out, name))!
 	}
-	for name in old {
-		if name !in files {
-			os.rm(os.join_path(out, name)) or {}
-		}
+	// a server that finds the .br of the page before beside this one would give that
+	for name in gone.filter(it.starts_with('index.html.')) {
+		os.rm(os.join_path(out, name)) or {}
+	}
+	os.mv(os.join_path(part, 'index.html'), os.join_path(out, 'index.html'))!
+	for name in gone {
+		os.rm(os.join_path(out, name)) or {}
 	}
 	return warnings
+}
+
+// is_build reports whether what is in the folder is what a build wrote there.
+pub fn is_build(folder string) bool {
+	return listed(folder).len > 0
 }
 
 // listed is what the build before put in the folder `out`, as its manifest says. Nothing else

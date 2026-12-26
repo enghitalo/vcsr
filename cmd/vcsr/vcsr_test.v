@@ -22,7 +22,9 @@ fn test_what_comes_after_a_command() {
 	}
 	assert args_error(['--x'], []) == 'there is no --x here: it takes no flags'
 	assert args_error(['--release=no'], ['release']) == '--release=no: --release takes no value'
-	assert args_error(['--port'], ['port N']) == '--port N: what is the N?'
+	for args in [['--port'], ['--port='], ['--port', '--release']] {
+		assert args_error(args, ['release', 'port N']) == '--port N: what is the N?'
+	}
 }
 
 fn test_only_a_build_is_served() {
@@ -32,9 +34,10 @@ fn test_only_a_build_is_served() {
 	}
 	os.mkdir_all('${dir}/dist')!
 	os.write_file('${dir}/index.html', 'the page of the app')!
+	os.write_file('${dir}/manifest.json', '{"name": "An app that can be installed"}')!
 	built(dir) or {
 		assert err.msg() == 'there is no build in ${dir} to serve. First: vcsr build ${dir}'
-		os.write_file('${dir}/dist/manifest.json', '{}')!
+		os.write_file('${dir}/dist/manifest.json', '{"entries": []}')!
 		assert built(dir)! == '${dir}/dist'
 		assert built('${dir}/dist')! == '${dir}/dist'
 		return

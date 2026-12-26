@@ -26,6 +26,10 @@ fn v_to_c(src string, out string, modules string, release bool) !([]string, stri
 	}
 	// as a project: else V compiles the C files that it lists, and for the system it runs on
 	list := os.join_path(out, 'options')
+	// V would add what the user has in these, which is for the C of this system
+	for name in ['CFLAGS', 'LDFLAGS'] {
+		os.unsetenv(name)
+	}
 	args << ['-generate-c-project', out, '-dump-c-flags', list, src]
 	said := v(...args)!.split_into_lines().filter(!it.starts_with('Generated C project in '))
 	mut c := os.ls(out)!.filter(it.ends_with('.c')).map(os.join_path(out, it))

@@ -12,6 +12,7 @@ non-Windows target, and wasi-libc (`wasm32-wasip1`) is missing or rejects a few 
 | `sys/ptrace.h`| missing                 | same                                           |
 | `setjmp.h`    | `#error` without wasm EH | empty unless `__wasm_exception_handling__`     |
 | `sys/timerfd.h` | missing (V's `time`, and with it `rand` and `json2`) | empty unless a real one exists |
+| `stdio.h`     | there, but V declares `stdin`, `stdout` and `stderr` itself, and not as `const` | the real one, with those as V has them, for C of an app that includes it |
 | `sys/syscall.h` | there, but V's `crypto.rand` expects a function after it that it defines for Linux alone | the real one, and that function, on `getentropy` |
 
 `sys/mman.h`, `signal.h` and `sys/resource.h` are handled by wasi-libc's own

@@ -184,7 +184,7 @@ fn do_serve(rest []string) ! {
 // built is the folder that a build wrote in the app `path`, or `path` if it is that one. What
 // else there is in the folder of an app (its sources, a .env) is not for a server to give.
 fn built(path string) !string {
-	return [os.join_path(path, 'dist'), path].filter(os.exists(os.join_path(it, 'manifest.json')))[0] or {
+	return [os.join_path(path, 'dist'), path].filter(bundle.is_build(it))[0] or {
 		error('there is no build in ${path} to serve. First: vcsr build ${path}')
 	}
 }
@@ -224,7 +224,10 @@ fn parse_args(args []string, known []string) !([]string, map[string]string) {
 		}
 		if flag.contains(' ') && value == '' {
 			i++
-			value = args[i] or { return error('--${flag}: what is the ${flag.all_after(' ')}?') }
+			value = args[i] or { '' }
+			if value == '' || value.starts_with('-') {
+				return error('--${flag}: what is the ${flag.all_after(' ')}?')
+			}
 		} else if !flag.contains(' ') && value != '' {
 			return error('${args[i]}: --${flag} takes no value')
 		}

@@ -8,6 +8,7 @@
 //   v -enable-globals test tests/phase_20_build_from_source_test.v
 module main
 
+import encoding.binary
 import enghitalo.vanilla.socket
 import os
 import vcsr.bundle { Bundle }
@@ -21,6 +22,9 @@ $if !windows {
 	#include <sys/file.h>
 	#include <sys/resource.h>
 }
+$if linux {
+	#include <sys/inotify.h>
+}
 
 struct C.rlimit {
 	rlim_cur u64
@@ -29,6 +33,8 @@ struct C.rlimit {
 
 fn C.flock(fd i32, operation i32) i32
 fn C.setrlimit(what i32, limit &C.rlimit) i32
+fn C.inotify_init() i32
+fn C.inotify_add_watch(fd i32, path &char, what u32) i32
 
 // what a test writes goes in a folder of its own, under one that goes away in the end
 const apps = os.join_path(os.temp_dir(), 'vcsr_phase_20_${os.getpid()}')
@@ -365,6 +371,38 @@ fn test_a_build_that_does_not_fit_leaves_what_was_there() {
 	}
 }
 
+// moves is what the system says of a folder that it watches: `+name` came, and `-name` went.
+fn moves(watched i32) []string {
+	text, _ := os.fd_read(watched, 10_000)
+	said := text.bytes()
+	mut seen := []string{}
+	for i := 0; i < said.len; {
+		// four numbers (the second is what happened, the last how long the name is) and the name
+		what := binary.little_endian_u32_at(said, i + 4)
+		end := i + 16 + int(binary.little_endian_u32_at(said, i + 12))
+		name := said[i + 16..end].bytestr().trim_right('\0')
+		seen << if what & u32(C.IN_MOVED_TO) != 0 { '+' + name } else { '-' + name }
+		i = end
+	}
+	return seen
+}
+
+fn test_the_page_comes_last_and_not_beside_the_br_of_the_one_before() {
+	$if linux {
+		dir := comes_with('in-order', {})
+		bundle.build(dir, release: true)!
+		watched := C.inotify_init()
+		C.inotify_add_watch(watched, '${dir}/dist'.str, u32(C.IN_MOVED_TO) | u32(C.IN_DELETE))
+		b := bundle.build(dir)!
+		seen := moves(watched)
+		os.fd_close(watched)
+		mut first := b.names().filter(it != 'index.html').map('+' + it)
+		first << ['-index.html.gz', '-index.html.br', '+index.html']
+		assert seen[..first.len] == first
+		assert seen[first.len..].len > 0 && seen[first.len..].all(it.starts_with('-'))
+	}
+}
+
 fn test_one_build_at_a_time_has_the_folder() {
 	dir := comes_with('in-turns', {})
 	bundle.build(dir)!
@@ -483,12 +521,15 @@ fn test_a_folder_of_components_is_all_it_takes() {
 	dir := app('whole', hello)
 	put(dir, 'src/store/store.v', "module store\n\n@[export: 'refresh']\npub fn refresh() {\n\tprintln('again')\n}\n")
 	put(dir, 'src/more.v', 'module main\n\nimport os\nimport store\n\n#flag -I @DIR/c\n#flag -DSCALE=2\n#flag @DIR/c/scaled.c\n#include "scaled.h"\n\nfn C.scaled(x int) int\n\n@[export: \'more\']\nfn more() int {\n\tstore.refresh()\n\treturn C.scaled(os.args.len)\n}\n\nfn never_called() {\n\tprintln(\'nobody asks for this\')\n}\n')
-	put(dir, 'src/c/scaled.h', 'int scaled(int x);\n')
-	put(dir, 'src/c/scaled.c', '#include "scaled.h"\nint scaled(int x) { return x * SCALE; }\n')
+	put(dir, 'src/c/scaled.h', '#include <stdio.h>\nint scaled(int x);\n')
+	put(dir, 'src/c/scaled.c', '#include "scaled.h"\nint scaled(int x) { fputs("scaled", stdout); return x * SCALE; }\n')
 	put(dir, 'src/native_notd_wasm_browser.v', "module main\n\n@[export: 'native']\nfn native() {}\n")
-	// V finds the module vcsr with the one that builds, not where the user has his modules
+	// V finds the module vcsr with the one that builds, not where the user has his modules. And
+	// the options that he has for the C of his system are not for this
 	modules := os.getenv('VMODULES')
 	os.setenv('VMODULES', dir, true)
+	os.setenv('CFLAGS', '-march=native', true)
+	os.setenv('LDFLAGS', '-Wl,--as-needed', true)
 	quick := bundle.build(dir)!
 	os.setenv('VMODULES', modules, true)
 	assert quick.meta.root == 'Hello' && quick.meta.wasm_opt_level == 'O0'
