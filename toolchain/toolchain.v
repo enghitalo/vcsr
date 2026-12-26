@@ -98,7 +98,7 @@ fn analyze(src string, asked string) !Folder {
 			components: beside
 		) or {
 			if asked in ['', base] {
-				return error('${base}: ${err.msg()}${wrong}')
+				return error('${base}: ${err.msg()}')
 			}
 			continue
 		}
