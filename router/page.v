@@ -26,7 +26,8 @@ fn address() &vcsr.Signal[string] {
 	return vcsr_address
 }
 
-// path is the path of the page's address: `/recipes/2`.
+// path is the path of the page's address, as text: `/recipes/2`, `/pão`. A `/` that is part
+// of a name (`%2F`) looks like the others here; the parameter of a page has the name alone.
 pub fn path() string {
 	return '/' + parts(address().get().all_before('?')).map(decode(it)).join('/')
 }
