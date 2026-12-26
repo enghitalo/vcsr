@@ -1,7 +1,7 @@
 module main
 
 // A closure-FREE reactive counter that compiles to browser-ABI wasm via Path 2
-// (v -cc clang + wasi-sdk) and RUNS — proving the path Gate 1 needs.
+// (v -cc clang + wasi-sdk) and RUNS — the path that `vcsr build` takes today.
 //
 // WHY THIS SHAPE. V's capturing closures (`fn [x] () {...}`) are implemented with
 // runtime-generated EXECUTABLE MEMORY (mprotect/exec pages, see
@@ -9,8 +9,7 @@ module main
 // a captured closure VALIDATES but TRAPS at call time ("table index is out of
 // bounds"). The stock vcsr runtime (signal.v effects, every runtime.bind_* getter
 // /handler) is built on capturing closures, so it cannot run in wasm as-is — even
-// though it compiles and validates. See docs/WEB-API-SUPPORT.md (Gate 1) and the
-// corrected docs/WASM-PATHS-ANALYSIS.md §2.1.
+// though it compiles and validates. See docs/WASM-PATHS-ANALYSIS.md §2.1.
 //
 // The fix, demonstrated here: model an effect as a TOP-LEVEL function + a context
 // pointer instead of a capturing closure. A top-level fn lowers to a plain

@@ -14,15 +14,16 @@
 // signals (an unbounded memory + CPU leak otherwise).
 //
 // CLOSURE-FREE BY CONSTRUCTION (so it runs on wasm). An effect is a TOP-LEVEL
-// function + a context pointer — never a capturing closure. V capturing closures
-// (`fn [x] () {...}`) are lowered to runtime-generated executable memory, which
-// wasm forbids: such a closure validates but TRAPS when called
-// (`table index is out of bounds`). So the primitives codegen targets —
+// function + a context pointer — never a capturing closure. V 0.5.3 makes those
+// (`fn [x] () {...}`) with machine code that it writes at run time, which wasm
+// forbids: such a closure validates but TRAPS when called (`table index is out of
+// bounds`). A newer V has room for 256 of each type on wasm, and nothing gives one
+// back, so a page would run out of them. So the primitives codegen targets —
 // `effect_ctx`/`effect_handle_ctx` and the per-signal detach — take an explicit
 // `voidptr` context and a top-level `fn`, which lower to plain function-table
 // indices that run everywhere. (`effect`/`effect_handle` keep the ergonomic
 // closure form for hand-written NATIVE code and tests; they box the closure and
-// are not wasm-portable.) See docs/examples/wasm-reactive/ and docs/WEB-API-SUPPORT.md.
+// are not wasm-portable.) See docs/WASM-PATHS-ANALYSIS.md §2.1.
 //
 // The "currently running effect" is a global stack — vcsr targets a
 // single-threaded wasm guest, so this needs `-enable-globals` (natural for the

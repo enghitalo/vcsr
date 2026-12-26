@@ -1,11 +1,11 @@
 // Browser check for the todo example, run by tools/browser-smoke/example.mjs: a row
 // per item, rows that keep their elements while the list changes around them, and
 // rows that give back everything they took when they go.
-export default async (page, { ok }) => {
+export default async (page, { ok, stats }) => {
   const has = (sel) => page.evaluate((s) => document.querySelectorAll(`#app ${s}`).length, sel);
   const text = (sel) => page.textContent(`#app ${sel}`);
   const texts = () => page.$$eval('#app .todo summary', (ss) => ss.map((s) => s.textContent).join(', '));
-  const handles = () => page.evaluate(async () => (await import('./vcsr_host.js')).stats().handles);
+  const handles = async () => (await stats()).handles;
 
   ok(await texts() === '1. Water the plants, 2. Book the dentist, 3. Bake bread', 'a row per item, with its index');
   ok(await has('.todo:nth-child(3) .steps li') === 3 && await has('.todo:nth-child(2) .steps li') === 0,

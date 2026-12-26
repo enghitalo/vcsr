@@ -19,15 +19,14 @@ dist/
 *.so
 *.o
 
-# vcsr-generated component code (emitted from name.v/.html/.css triplets;
-# `vcsr wasm` and `make test` regenerate it, so tests always see current codegen)
+# the V that vcsr writes from the components (`vcsr build` and `make test` write it again,
+# so tests always see current codegen)
 *.gen.v
+*.gen_d_*.v
 
-# `vcsr wasm` outputs next to each example's committed app.js/index.html
-examples/*/wasm/vcsr_host.js
-examples/*/wasm/core.c
-# a testdata fixture's whole wasm/ is generated (vcsr's default page)
-testdata/*/wasm/
+# what `vcsr wasm` writes, for a page of your own
+/examples/*/wasm/
+/testdata/*/wasm/
 
 # built vcsr CLI binary
 cmd/vcsr/vcsr

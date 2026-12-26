@@ -10,8 +10,8 @@ two-way binding, HTML entities, and a pretty-printed template.
 ## Run it
 
 ```sh
-vcsr wasm examples/template-basics/src
-vcsr serve examples/template-basics/wasm     # open http://localhost:3000
+vcsr build examples/template-basics
+vcsr serve examples/template-basics     # open http://localhost:3000
 ```
 
 Type a name and the heading, the character count and the size label all update.
@@ -43,6 +43,6 @@ is dropped.
 
 Same layout as [counter](../counter): the triplet (its `greeting.css` is scoped
 to the component and added to the page by its first view; only page styles live
-in [wasm/index.html](wasm/index.html)), a browser entry and a native
-entry, the native test [src/greeting_test.v](src/greeting_test.v) (`make test`),
+in [index.html](index.html)), the native test
+[src/greeting_test.v](src/greeting_test.v) (`make test`),
 and the browser check [check.mjs](check.mjs) (`make examples`).

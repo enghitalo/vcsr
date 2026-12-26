@@ -1,9 +1,8 @@
 // vcsr_host.js — the browser side of vcsr's DOM ABI (runtime/vcsr_host.h).
 //
-// OWNED BY vcsr: `vcsr wasm` rewrites this file next to core.wasm on every
-// build, so the imports a module needs and the JS that provides them can't
-// drift apart. Put your page's own code in app.js, which imports boot() from
-// here (vcsr writes a default app.js once and never overwrites it).
+// It goes with every module that vcsr compiles, so the imports a module needs and the JS that
+// provides them can't drift apart: it is the app.js of `vcsr build`, which calls boot() at the
+// end, and what `vcsr wasm` writes beside core.wasm, for a page of your own to import.
 //
 // The wasm module owns no DOM: it asks the host to parse its template skeletons
 // once, clone them, and patch the slot nodes it holds by integer handle. DOM
@@ -24,6 +23,19 @@ function nthComment(el, k) {
   throw new Error(`vcsr: anchor ${k} not found in <${el.localName}>`);
 }
 
+// lines gives `say` a line at a time of the bytes that a program writes, and what it leaves
+// with no end of line when it is done for now.
+function lines(say) {
+  const text = new TextDecoder();
+  let rest = '';
+  return (bytes) => {
+    const all = (rest + text.decode(bytes, { stream: true })).split('\n');
+    rest = all.pop();
+    all.forEach(say);
+    if (rest) queueMicrotask(() => { if (rest) say(rest); rest = ''; });
+  };
+}
+
 // The boolean attributes that only say how an element starts: what it is now is a
 // property.
 const LIVE_FLAGS = new Set(['checked', 'selected', 'muted', 'indeterminate']);
@@ -41,7 +53,7 @@ let live = 0, most = 0;
 // stats reports what the host is holding for the wasm side, so a check can tell
 // that a view that went away gave back every handle it took, and that they are used
 // again:
-//   (await import('./vcsr_host.js')).stats().handles
+//   (await import(document.querySelector('script[type=module]').src)).stats().handles
 export function stats() { return { handles: live, table: most }; }
 
 export async function boot(wasmUrl = './core.wasm') {
@@ -296,24 +308,40 @@ export async function boot(wasmUrl = './core.wasm') {
     },
   };
 
-  // V's libc imports a WASI surface; a page has none, so stub it (stdout goes
-  // to the console, randomness to crypto, everything else is a no-op).
-  const OK = 0;
+  // V's libc asks a WASI system for things. A page has a console, a clock and random numbers;
+  // there is nothing in the environment, and the rest (files, sockets, waiting) is an error,
+  // for V to say.
+  const OK = 0, BADF = 8, NOSYS = 52;
+  const streams = { 1: lines((s) => console.log('[wasm]', s)), 2: lines((s) => console.error('[wasm]', s)) };
   const wasi = new Proxy({
+    environ_sizes_get: (count, size) => {
+      const dv = new DataView(mem().buffer);
+      dv.setUint32(count, 0, true);
+      dv.setUint32(size, 0, true);
+      return OK;
+    },
+    fd_prestat_get: () => BADF,   // no folder is open: libc asks for the next one until it hears so
     proc_exit: (c) => { throw new Error('vcsr: wasm called proc_exit(' + c + ')'); },
     fd_write: (fd, iovs, n, nwritten) => {
       const dv = new DataView(mem().buffer);
       let total = 0;
       for (let i = 0; i < n; i++) {
         const p = dv.getUint32(iovs + i * 8, true), l = dv.getUint32(iovs + i * 8 + 4, true);
-        (fd === 2 ? console.error : console.log)('[wasm]', rd(p, l));
+        streams[fd]?.(new Uint8Array(mem().buffer, p, l));
         total += l;
       }
       dv.setUint32(nwritten, total, true);
       return OK;
     },
+    // in nanoseconds: the time (0), or one that only goes forward. V's `rand` starts from
+    // that one, so it is another each time a page opens
+    clock_time_get: (id, _precision, p) => {
+      const ms = id === 0 ? Date.now() : performance.timeOrigin + performance.now();
+      new DataView(mem().buffer).setBigUint64(p, BigInt(Math.round(ms * 1e6)), true);
+      return OK;
+    },
     random_get: (p, l) => { crypto.getRandomValues(new Uint8Array(mem().buffer, p, l)); return OK; },
-  }, { get: (t, k) => (k in t ? t[k] : () => OK) });
+  }, { get: (t, k) => t[k] ?? (() => NOSYS) });
 
   const root = document.documentElement;
   try {

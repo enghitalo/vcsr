@@ -149,7 +149,9 @@ The output of codegen (`*.gen.v`) must compile with an **unmodified** `v`.
 ## 6. Output must be deterministic and cacheable
 
 The build content-hashes assets, so identical input must yield byte-identical
-output.
+output in a release. (A quick build has the `assert`s, whose messages say the path
+of the file as it was given. And V writes where the file of an `$embed_file` is, in a
+release too.)
 
 **Do**
 

@@ -9,8 +9,8 @@ input.
 ## Run it
 
 ```sh
-vcsr wasm examples/conditional/src
-vcsr serve examples/conditional/wasm     # open http://localhost:3000
+vcsr build examples/conditional
+vcsr serve examples/conditional     # open http://localhost:3000
 ```
 
 **Receive** moves the status through its three branches and **Write** opens the
@@ -49,6 +49,6 @@ A branch can be a component too: see [components](../components).
 ## Files
 
 - the triplet `inbox.{v,html,css}`
-- a browser entry that mounts the view into `#app`, and a native entry
+- [index.html](index.html), the page around it, with the styles of the whole page
 - the native test [src/inbox_test.v](src/inbox_test.v) (`make test`)
 - the browser check [check.mjs](check.mjs) (`make examples`)

@@ -10,14 +10,13 @@ builds the UI and, on each click, patches only the two text nodes that change.
 ## Run it
 
 ```sh
-vcsr wasm examples/counter/src     # gen + compile → examples/counter/wasm/core.wasm
-vcsr serve examples/counter/wasm   # then open http://localhost:3000
+vcsr build examples/counter     # compile src/ → examples/counter/dist
+vcsr serve examples/counter     # then open http://localhost:3000
 ```
 
-`vcsr wasm` needs a [wasi-sdk](https://github.com/WebAssembly/wasi-sdk)
-(`WASI_SDK`, default `/opt/wasi-sdk`). Without the CLI installed,
-`wasm/build.sh` does the same from the repo source. To check it in Chrome and
-refresh the screenshot: `make screenshots`.
+`vcsr build` needs a [wasi-sdk](https://github.com/WebAssembly/wasi-sdk)
+(`WASI_SDK`, default `/opt/wasi-sdk`). With `--release` the module is 57 KB, and 20 KB
+with brotli. To check it in Chrome and refresh the screenshot: `make screenshots`.
 
 ## Files
 
@@ -26,18 +25,17 @@ refresh the screenshot: `make screenshots`.
 | [src/counter.v](src/counter.v) | **logic**: the `Counter` struct — a `count` signal, the `inc` handler, the `doubled` computed |
 | [src/counter.html](src/counter.html) | **template**: `{{ count }}`, `{{ doubled }}`, `@click="inc"` |
 | [src/counter.css](src/counter.css) | **styles**, scoped to the component (see [styling](../styling)) |
-| [src/entry_d_wasm_browser.v](src/entry_d_wasm_browser.v) | the browser entry: `boot()` builds the view and mounts it into `#app` |
-| [src/main_notd_wasm_browser.v](src/main_notd_wasm_browser.v) | the native entry (mock DOM), used by the tests |
 | [src/counter_test.v](src/counter_test.v) | drives the generated `view()` natively (`make test`) |
-| [wasm/index.html](wasm/index.html), [wasm/app.js](wasm/app.js) | the page and its entry, which imports `boot()` from the generated `vcsr_host.js` |
+| [index.html](index.html) | the page, which is vcsr's default one if the app has none |
 | [check.mjs](check.mjs) | the browser check: 0/0 → click → 1/2 → 3/6 |
 
-The `_d_wasm_browser` / `_notd_wasm_browser` suffixes pick the file per target:
-`vcsr wasm` compiles with `-d wasm_browser`.
+There is no code that starts the app: vcsr writes it (`src/entry.gen_d_wasm_browser.v`, a
+`boot()` that puts the component in `#app`). V compiles a file whose name ends like that for
+the browser alone.
 
 ## What vcsr generates
 
-`vcsr gen examples/counter/src` (which `vcsr wasm` and `make test` run for you)
+`vcsr gen examples/counter/src` (which `vcsr build` and `make test` run for you)
 writes `src/counter.gen.v` — plain V, no compiler builtins:
 
 ```v
@@ -70,5 +68,5 @@ The HTML string is the static skeleton, embedded in the wasm data segment; the
 host parses it once and clones it. Every element carries the component's scope
 attribute, which its scoped `css` requires; the first view adds that CSS to the
 page. The slot table says which node each binding
-patches. Bindings are closure-free (a top-level fn plus a context pointer)
-because capturing closures can't run on wasm.
+patches. Bindings are a top-level fn plus a context pointer, because V 0.5.3 has no
+functions that capture on wasm.

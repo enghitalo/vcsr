@@ -125,8 +125,8 @@ Making the view of whoever uses it makes the component too, and puts it before i
 - It works the same anywhere: in an element, as the branch of an `@if`, as the row of a
   `@for`, as all there is to the template of another component.
 - It may use itself under an `@if` or a `@for`, as a tree does; without one it would never
-  end, and vcsr says so. The stack of the wasm has room for 700 levels or so. One that goes
-  deeper stops the page with an error (with V 0.5.3, the last few before that may show a
+  end, and vcsr says so. There is room for 700 to 1,500 levels or so, as the component is. One
+  that goes deeper stops the page with an error (with V 0.5.3, the last few before that may show a
   text wrong).
 - A part of a picture can be a component: one whose root is an element of SVG (`<g>`,
   `<circle>`) or of MathML (`<mfrac>`) is made as such. `<a>`, `<title>`, `<style>` and
@@ -236,8 +236,8 @@ fn playlist_r3_view(ctxp voidptr) runtime.View {
 
 It is **plain V that imports only the `vcsr` runtime**, and the modules of the types it
 names: no `$`-builtins, no V compiler changes (the cardinal rule,
-[ARCHITECTURE.md](ARCHITECTURE.md)). Functions with a context, not closures, because a
-closure of V does not run on wasm.
+[ARCHITECTURE.md](ARCHITECTURE.md)). Functions with a context, not closures: V 0.5.3 has
+none on wasm, and a newer V has few.
 
 ## 8. Not there yet
 
