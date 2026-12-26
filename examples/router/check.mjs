@@ -61,6 +61,21 @@ export default async (page, { ok, stats }) => {
     ok(await text('h1') === 'Nothing on this plate' && await text('code') === path, `${path} says that there is none`);
   }
 
+  // there is a page for whatever address the site has, and only for those
+  const followed = (href) => page.evaluate((to) => {
+    const a = Object.assign(document.createElement('a'), { href: to });
+    document.body.append(a);
+    let taken;
+    addEventListener('click', (e) => { taken = e.defaultPrevented; e.preventDefault(); }, { once: true });
+    a.click();
+    a.remove();
+    return taken;
+  }, href);
+  const { origin } = new URL(page.url());
+  const theirs = ['mailto:cook@example.org', 'https://example.org/saved', `blob:${origin}/saved`, `view-source:${origin}/saved`];
+  ok(await followed('/saved') && !(await Promise.all(theirs.map(followed))).includes(true),
+    'a link to another site, or to another program, is for the browser');
+
   // the state the README shows
   await open('/recipes/pancakes');
   await click('.keep');
