@@ -153,6 +153,9 @@ fn parse(src string, html bool) !ast.Tree {
 	if p.pos < p.src.len {
 		return error('content after the root element at ${p.at(p.pos)} (a template has exactly one root element)')
 	}
+	if !html {
+		p.check_nesting(root, [])!
+	}
 	return ast.Tree{
 		src:  p.src
 		root: root

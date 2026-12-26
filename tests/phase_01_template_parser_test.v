@@ -12,6 +12,7 @@ module main
 
 import vcsr.parser
 import vcsr.ast { NodeKind }
+import os
 
 // `parse_template` takes the CONTENTS of a `.html` file.
 fn parse(html string) ast.Tree {
@@ -416,6 +417,61 @@ fn expect_error(src string, wants ...string) {
 
 fn test_errors_report_line_and_column() {
 	expect_error('<div>\n  <p></span>\n</div>', 'mismatched', 'line 2, col 6')
+}
+
+fn test_what_a_browser_would_move_is_an_error() {
+	expect_error('<div>\n  <p>a <div>b</div></p></div>', '<div> at line 2, col 8 cannot be in the <p> at line 2, col 3: a browser ends that one first')
+	expect_error('<table><tr><td>1</td></tr></table>', '<tr> at line 1, col 8 has to be right inside a <tbody> or a <thead> or a <tfoot>')
+	expect_error('<table>\n <p>1</p></table>', '<p> at line 2, col 2 cannot be right inside the <table> at line 1, col 1: a browser puts it before the table')
+	expect_error('<tr>one <td>1</td></tr>', 'text cannot be right inside the <tr> at line 1, col 1')
+	expect_error('<table><tbody><tr>one</tr></tbody></table>', 'text cannot be right inside the <tr> at line 1, col 15')
+	expect_error('<div><td>1</td></div>', '<td> at line 1, col 6 has to be right inside a <tr>')
+	expect_error('<svg><g>\n<p>a</p></g></svg>', '<p> at line 2, col 1 is not an element of <svg>')
+	expect_error('<math><mrow><svg><mi><p></p></mi><b></b></svg></mrow></math>', '<b> at line 1, col 34 is not an element of <svg>')
+	expect_error('<g><FONT Color="red">a</FONT></g>', '<FONT> at line 1, col 4 is not an element of <svg>')
+	expect_error('<body><p>a</p></body>', '<body> at line 1, col 1 is of the page')
+	expect_error('<p><image src="a.png"></image></p>', 'is an <img> for a browser')
+	expect_error('<A href="/a"><b><a href="/b">b</a></b></A>', '<a> at line 1, col 17 cannot be in the <a> at line 1, col 1')
+	expect_error('<template><tr>one</tr></template>', 'text cannot be right inside the <tr>')
+	for fine in [
+		'<table><tbody><tr><td><p>a</p></td></tr></tbody></table>',
+		'<table>\n  <!-- rows -->\n  <tbody>\n    <tr>\n      <td>1</td>\n    </tr>\n  </tbody>\n</table>',
+		'<table><input type="Hidden"><script></script><template><tr></tr></template><tbody></tbody></table>',
+		'<table><colgroup><col><template></template></colgroup><tbody>{{ rows }}</tbody></table>',
+		// what is under a condition or a loop, or another component, is put there afterwards
+		'<p><div @if="a">b</div><div @else-if="c">d</div><div @else>e</div></p>',
+		'<table><tr @for="row in rows"><td>1</td></tr></table>',
+		'<table><Row @for="row in rows" /><Foot /></table>',
+		'<a href="/a"><button @if="a"><a href="/b"></a></button></a>',
+		'<tr><td>1</td></tr>',
+		'<g><font class="a">b</font><desc><p>c</p></desc></g>',
+		'<template><form><form></form></form></template>',
+	] {
+		parse(fine)
+	}
+}
+
+// nesting.txt has the elements, and then for each way down to one (`li div` is a <div> in an
+// <li>) those that Chrome does not leave there: testdata/template-edges/check.mjs asks it.
+fn test_what_is_refused_is_what_chrome_moves() {
+	lines := os.read_lines(os.join_path(@DIR, '..', 'testdata', 'template-edges', 'nesting.txt'))!
+	elements := lines[0].split(' ')
+	mut ways := 0
+	for i := 1; i + 1 < lines.len; i += 2 {
+		for way in lines[i].split(', ') {
+			path := way.split(' ')
+			before := path.map('<${it}>').join('')
+			after := path.reverse().map('</${it}>').join('')
+			mut refused := []string{}
+			for tag in elements {
+				end := if parser.is_void(tag) { '' } else { '</${tag}>' }
+				parser.parse_template('${before}<${tag}>${end}${after}') or { refused << tag }
+			}
+			assert refused.join(' ') == lines[i + 1].trim_space(), way
+			ways++
+		}
+	}
+	assert ways > 150 && elements.len > 110
 }
 
 fn test_content_after_the_root_is_an_error() {

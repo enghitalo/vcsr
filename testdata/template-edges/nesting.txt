@@ -1,0 +1,45 @@
+a abbr acronym address applet area article aside audio b base bdi bdo big blockquote body br button canvas caption center cite code col colgroup data datalist dd del details dfn dialog dir div dl dt em embed fieldset figcaption figure font footer form frame frameset h1 h2 h3 h4 h5 h6 head header hgroup hr html i iframe image img input ins kbd label legend li link listing main map mark marquee math menu meta meter nav nobr noscript object ol optgroup option output p param picture pre progress q rb rp rt rtc ruby s samp script search section select slot small source span strike strong style sub summary sup svg table tbody td template textarea tfoot th thead time title tr track tt u ul var video wbr x-y
+a, a span
+	a body caption col colgroup frame frameset head html image tbody td tfoot th thead tr
+abbr, acronym, address, applet, article, aside, audio, b, bdi, bdo, big, blockquote, canvas, caption, center, cite, code, data, datalist, del, details, dfn, dialog, dir, div, dl, em, fieldset, figcaption, figure, font, footer, header, hgroup, i, ins, kbd, label, legend, listing, main, map, mark, marquee, menu, meter, nav, noscript, object, ol, optgroup, output, picture, pre, progress, q, rb, rp, rt, rtc, ruby, s, samp, search, section, slot, small, span, strike, strong, sub, summary, sup, td, th, time, tt, u, ul, var, video, x-y, a object, a table tbody tr td, button object, p object, p svg foreignObject, h1 span, li section, li ul, dd dl, option span, ruby span, table caption, svg foreignObject, svg title, svg desc, math mi, math mtext
+	body caption col colgroup frame frameset head html image tbody td tfoot th thead tr
+button, button span, p button
+	body button caption col colgroup frame frameset head html image tbody td tfoot th thead tr
+colgroup
+	a abbr acronym address applet area article aside audio b base bdi bdo big blockquote body br button canvas caption center cite code colgroup data datalist dd del details dfn dialog dir div dl dt em embed fieldset figcaption figure font footer form frame frameset h1 h2 h3 h4 h5 h6 head header hgroup hr html i iframe image img input ins kbd label legend li link listing main map mark marquee math menu meta meter nav nobr noscript object ol optgroup option output p param picture pre progress q rb rp rt rtc ruby s samp script search section select slot small source span strike strong style sub summary sup svg table tbody td textarea tfoot th thead time title tr track tt u ul var video wbr x-y
+dd, dt, dd div, dt span
+	body caption col colgroup dd dt frame frameset head html image tbody td tfoot th thead tr
+form, form div, form object, form svg foreignObject, form table tbody tr td
+	body caption col colgroup form frame frameset head html image tbody td tfoot th thead tr
+h1, h2, h3, h4, h5, h6
+	body caption col colgroup frame frameset h1 h2 h3 h4 h5 h6 head html image tbody td tfoot th thead tr
+li, li div, li address, li span, dt li
+	body caption col colgroup frame frameset head html image li tbody td tfoot th thead tr
+math, svg, svg g, math mrow, math annotation-xml
+	b big blockquote body br center code dd div dl dt em embed h1 h2 h3 h4 h5 h6 head hr i img li listing menu meta nobr ol p pre ruby s small span strike strong sub sup table tt u ul var
+nobr, nobr b
+	body caption col colgroup frame frameset head html image nobr tbody td tfoot th thead tr
+option
+	body caption col colgroup frame frameset head html image optgroup option tbody td tfoot th thead tr
+p, p span, li p, table tbody tr td p b
+	address article aside blockquote body caption center col colgroup dd details dialog dir div dl dt fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hgroup hr html image li listing main menu nav ol p pre search section summary table tbody td tfoot th thead tr ul
+select, select option span, select div
+	body caption col colgroup frame frameset head html image input select tbody td tfoot th thead tr
+table
+	a abbr acronym address applet area article aside audio b base bdi bdo big blockquote body br button canvas center cite code col data datalist dd del details dfn dialog dir div dl dt em embed fieldset figcaption figure font footer form frame frameset h1 h2 h3 h4 h5 h6 head header hgroup hr html i iframe image img input ins kbd label legend li link listing main map mark marquee math menu meta meter nav nobr noscript object ol optgroup option output p param picture pre progress q rb rp rt rtc ruby s samp search section select slot small source span strike strong sub summary sup svg table td textarea th time title tr track tt u ul var video wbr x-y
+tbody, tfoot, thead
+	a abbr acronym address applet area article aside audio b base bdi bdo big blockquote body br button canvas caption center cite code col colgroup data datalist dd del details dfn dialog dir div dl dt em embed fieldset figcaption figure font footer form frame frameset h1 h2 h3 h4 h5 h6 head header hgroup hr html i iframe image img input ins kbd label legend li link listing main map mark marquee math menu meta meter nav nobr noscript object ol optgroup option output p param picture pre progress q rb rp rt rtc ruby s samp search section select slot small source span strike strong sub summary sup svg table tbody td textarea tfoot th thead time title track tt u ul var video wbr x-y
+tr
+	a abbr acronym address applet area article aside audio b base bdi bdo big blockquote body br button canvas caption center cite code col colgroup data datalist dd del details dfn dialog dir div dl dt em embed fieldset figcaption figure font footer form frame frameset h1 h2 h3 h4 h5 h6 head header hgroup hr html i iframe image img input ins kbd label legend li link listing main map mark marquee math menu meta meter nav nobr noscript object ol optgroup option output p param picture pre progress q rb rp rt rtc ruby s samp search section select slot small source span strike strong sub summary sup svg table tbody textarea tfoot thead time title tr track tt u ul var video wbr x-y
+select option, select optgroup option
+	body caption col colgroup frame frameset head hr html image input optgroup option select tbody td tfoot th thead tr
+select optgroup
+	body caption col colgroup frame frameset head hr html image input optgroup select tbody td tfoot th thead tr
+select li
+	body caption col colgroup frame frameset head hr html image input li optgroup option select tbody td tfoot th thead tr
+ruby rb, ruby rt
+	body caption col colgroup frame frameset head html image rb rp rt rtc tbody td tfoot th thead tr
+ruby rtc
+	body caption col colgroup frame frameset head html image rb rtc tbody td tfoot th thead tr
+ruby p
+	address article aside blockquote body caption center col colgroup dd details dialog dir div dl dt fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hgroup hr html image li listing main menu nav ol p pre rb rp rt rtc search section summary table tbody td tfoot th thead tr ul

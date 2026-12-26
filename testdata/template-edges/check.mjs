@@ -5,6 +5,26 @@ import { readFileSync } from 'node:fs';
 
 const expected = readFileSync(new URL('./expected.html', import.meta.url), 'utf8').trim();
 
+// nesting.txt: the elements, and then for each way down to one (`li div` is a <div> in an <li>)
+// the elements that a browser does not leave there. vcsr has to refuse the same ones
+// (tests/phase_01_template_parser_test.v).
+const [elements, ...groups] = readFileSync(new URL('./nesting.txt', import.meta.url), 'utf8').trim().split('\n');
+
+// notLeft asks the browser: it parses the element in its place, and looks if it is there.
+export const notLeft = (page, elements, ways) => page.evaluate(([elements, ways]) => {
+  const names = (n) => `${n.nodeName.toLowerCase()}(${[...(n instanceof HTMLTemplateElement ? n.content : n).childNodes].map(names)})`;
+  return ways.map((way) => elements.filter((tag) => {
+    const t = document.createElement('template');
+    const path = way.split(' ');
+    const start = path.map((e) => `<${e}>`).join(''), end = path.map((e) => `</${e}>`).reverse().join('');
+    const e = document.createElement(tag);
+    const hasEnd = e.outerHTML.includes('</'), isText = /^(script|style|xmp|iframe|noembed|noframes|textarea|title)$/.test(tag);
+    t.innerHTML = start + `<${tag}>` + (hasEnd ? (isText ? '' : '<!---->') + `</${tag}>` : '') + end;
+    const child = `${tag}(${hasEnd && !isText ? '#comment()' : ''})`;
+    return names(t.content) !== `#document-fragment(${path.reduceRight((inner, e) => `${e.toLowerCase()}(${inner})`, child)})`;
+  }));
+}, [elements, ways]);
+
 export default async (page, { ok }) => {
   const app = () => page.evaluate(() => document.querySelector('#app').innerHTML);
   const text = (sel) => page.textContent(`#app ${sel}`);
@@ -83,4 +103,13 @@ export default async (page, { ok }) => {
   await page.click('#app .outer button');
   ok(await page.evaluate(() => document.querySelector('#app .outer').innerHTML) === '<!---->',
     'an outer condition acts before the inner @if builds the row it guards');
+
+  const wrong = [];
+  for (let i = 0; i < groups.length; i += 2) {
+    const ways = groups[i].split(', ');
+    (await notLeft(page, elements.split(' '), ways)).forEach((tags, k) => {
+      if (tags.join(' ') !== groups[i + 1].trim()) wrong.push(`${ways[k]}: ${tags.join(' ')}`);
+    });
+  }
+  ok(wrong.length === 0 && groups.length > 40, `what a browser moves is what vcsr refuses${wrong.map((w) => `\n       ${w}`).join('')}`);
 };
